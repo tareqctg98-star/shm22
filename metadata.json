@@ -1,0 +1,6 @@
+{
+  "name": "অ:ছৈ: শামশুল হুদা(রা:) স্মৃতি সংসদ",
+  "description": "গ্রামের একটি বন্ধুদের সমিতির জন্য সদস্য প্রোফাইল, ধার ব্যবস্থাপনা, আয়-ব্যয়, ব্যাংক ব্যালেন্স, এবং ক্যাশ ট্র্যাকিং অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

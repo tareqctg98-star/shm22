@@ -1,0 +1,586 @@
+import { DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, BankTransaction, PeriodType } from './types';
+import html2canvas from 'html2canvas';
+
+// Get active language
+export function getAppLanguage(): 'bn' | 'en' {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem('sh_language');
+    if (saved === 'en' || saved === 'bn') return saved;
+  }
+  return 'bn';
+}
+
+// Convert English numbers to Bangla digits if language is 'bn'
+export function toBanglaNumber(num: number | string): string {
+  const lang = getAppLanguage();
+  if (lang === 'en') {
+    return num.toString();
+  }
+  const banglaDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  return num
+    .toString()
+    .replace(/[0-9]/g, (digit) => banglaDigits[parseInt(digit)]);
+}
+
+// Format number with localized digits without any currency symbol
+export function formatBengaliCurrency(amount: number): string {
+  const lang = getAppLanguage();
+  const isNegative = amount < 0;
+  const absAmount = Math.abs(amount);
+  
+  // Format with commas correctly
+  const formatted = absAmount.toLocaleString('en-IN');
+  const currencySymbol = '';
+  
+  if (lang === 'en') {
+    return (isNegative ? '- ' : '') + currencySymbol + formatted;
+  }
+  return (isNegative ? 'ঋণাত্মক ' : '') + currencySymbol + toBanglaNumber(formatted);
+}
+
+// Interface for holding computed totals
+export interface FinancialSummary {
+  openingCash: number;
+  totalDeposits: number;
+  totalReturns: number;
+  netDeposits: number;
+  totalLoansGiven: number;
+  totalLoansRecovered: number;
+  outstandingLoans: number;
+  totalIncomes: number;
+  totalExpenses: number;
+  netProfit: number;
+  bankDeposits: number;
+  bankWithdrawals: number;
+  bankBalance: number;
+  endingCash: number;
+  netCapital: number; // Net capital = Total Deposits - Total Returns + Incomes - Expenses
+}
+
+export function calculateSummary(
+  periodFilter: 'all' | PeriodType,
+  deposits: DepositTransaction[],
+  loans: LoanTransaction[],
+  incomes: IncomeTransaction[],
+  expenses: ExpenseTransaction[],
+  bankTransactions: BankTransaction[]
+): FinancialSummary {
+  // If periodFilter is 'all':
+  // - openingCash = 0
+  // - calculations include all transactions.
+  
+  // If periodFilter is 'prior':
+  // - openingCash = 0
+  // - calculations include only prior transactions.
+
+  // If periodFilter is 'since_12_march':
+  // - openingCash is calculated purely from 'prior' transactions
+  // - other transactions include only 'since_12_march'
+
+  // Helper to sum by condition
+  const sumDeposits = (list: DepositTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
+  const sumLoans = (list: LoanTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
+  const sumInc = (list: IncomeTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
+  const sumExp = (list: ExpenseTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
+  const sumBank = (list: BankTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
+
+  // 1. Calculate historical Prior values to determine Opening Cash and Opening Capital if needed
+  const priorDeps = deposits.filter(d => d.period === 'prior');
+  const priorLoans = loans.filter(l => l.period === 'prior');
+  const priorIncs = incomes.filter(i => i.period === 'prior');
+  const priorExps = expenses.filter(e => e.period === 'prior');
+  const priorBank = bankTransactions.filter(b => b.period === 'prior');
+
+  const priorDepSum = sumDeposits(priorDeps.filter(d => d.type === 'deposit'));
+  const priorRetSum = sumDeposits(priorDeps.filter(d => d.type === 'return'));
+  
+  const priorLoanGiveSum = sumLoans(priorLoans.filter(l => l.type === 'give'));
+  const priorLoanRecSum = sumLoans(priorLoans.filter(l => l.type === 'receive'));
+  
+  const priorIncSum = sumInc(priorIncs);
+  const priorExpSum = sumExp(priorExps);
+  
+  const priorBankDepSum = sumBank(priorBank.filter(b => b.type === 'deposit'));
+  const priorBankWithSum = sumBank(priorBank.filter(b => b.type === 'withdraw'));
+
+  // Prior Cash physical in-hand formula:
+  // incoming: deposits, loan receives, incomes, bank withdrawals
+  // outgoing: returns, loan gives, expenses, bank deposits
+  const priorInflow = priorDepSum + priorLoanRecSum + priorIncSum + priorBankWithSum;
+  const priorOutflow = priorRetSum + priorLoanGiveSum + priorExpSum + priorBankDepSum;
+  const priorCashBalance = priorInflow - priorOutflow;
+
+  // Let's filter transaction lists according to current filter
+  const targetDeposits = periodFilter === 'all' ? deposits : deposits.filter(d => d.period === periodFilter);
+  const targetLoans = periodFilter === 'all' ? loans : loans.filter(l => l.period === periodFilter);
+  const targetIncomes = periodFilter === 'all' ? incomes : incomes.filter(i => i.period === periodFilter);
+  const targetExpenses = periodFilter === 'all' ? expenses : expenses.filter(e => e.period === periodFilter);
+  const targetBank = periodFilter === 'all' ? bankTransactions : bankTransactions.filter(b => b.period === periodFilter);
+
+  // Totals for target period
+  const totalDeposits = sumDeposits(targetDeposits.filter(d => d.type === 'deposit'));
+  const totalReturns = sumDeposits(targetDeposits.filter(d => d.type === 'return'));
+  const netDeposits = totalDeposits - totalReturns;
+
+  const totalLoansGiven = sumLoans(targetLoans.filter(l => l.type === 'give'));
+  const totalLoansRecovered = sumLoans(targetLoans.filter(l => l.type === 'receive'));
+  const outstandingLoans = totalLoansGiven - totalLoansRecovered; // for selected period only (differential if filtered)
+
+  const totalIncomes = sumInc(targetIncomes);
+  const totalExpenses = sumExp(targetExpenses);
+  const netProfit = totalIncomes - totalExpenses;
+
+  const bankDeposits = sumBank(targetBank.filter(b => b.type === 'deposit'));
+  const bankWithdrawals = sumBank(targetBank.filter(b => b.type === 'withdraw'));
+  const bankBalance = bankDeposits - bankWithdrawals;
+
+  // Setup openingCash based on periodFilter
+  let openingCash = 0;
+  if (periodFilter === 'since_12_march') {
+    openingCash = priorCashBalance;
+  }
+
+  // Cash movement for selected target transactions
+  const targetInflow = totalDeposits + totalLoansRecovered + totalIncomes + bankWithdrawals;
+  const targetOutflow = totalReturns + totalLoansGiven + totalExpenses + bankDeposits;
+  const endingCash = (periodFilter === 'since_12_march') 
+    ? (openingCash + targetInflow - targetOutflow)
+    : (targetInflow - targetOutflow);
+
+  // Calculated Net Capital (নীট মূলধন স্থিতি) = Capital Contributions/Deposits - Returns + cumulative Profit
+  // Let's define cumulative or filtered Capital:
+  // If registered since 12 march, opening capital can also carry forward from prior period (Prior Deposits - Prior Returns + Prior Incomes - Prior Expenses)
+  let openingCapital = 0;
+  if (periodFilter === 'since_12_march') {
+    openingCapital = (priorDepSum - priorRetSum) + (priorIncSum - priorExpSum);
+  }
+  
+  const netCapital = (periodFilter === 'since_12_march')
+    ? (openingCapital + netDeposits + netProfit)
+    : (netDeposits + netProfit);
+
+  return {
+    openingCash,
+    totalDeposits,
+    totalReturns,
+    netDeposits,
+    totalLoansGiven,
+    totalLoansRecovered,
+    outstandingLoans,
+    totalIncomes,
+    totalExpenses,
+    netProfit,
+    bankDeposits,
+    bankWithdrawals,
+    bankBalance,
+    endingCash,
+    netCapital
+  };
+}
+
+// Get bank balances specifically for each of the 10 banks
+export function calculateBankSpecificBalances(bankTransactions: BankTransaction[]) {
+  const balances: Record<string, number> = {};
+  
+  bankTransactions.forEach(t => {
+    if (!balances[t.bankName]) {
+      balances[t.bankName] = 0;
+    }
+    if (t.type === 'deposit') {
+      balances[t.bankName] += t.amount;
+    } else {
+      balances[t.bankName] -= t.amount;
+    }
+  });
+
+  return balances;
+}
+
+// Get digital ID for a member - returns a formatted ID based on main name initial and numeric code e.g. S-01, T-03
+export function getDigitalIdForMember(member: { id: string; name: string; digitalId?: string }): string {
+  if (member.digitalId && member.digitalId.trim()) return member.digitalId.trim();
+
+  // Convert any Bengali digits in member.id to English digits
+  const banglaDigitsMap = {'০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9'};
+  const cleanIdStr = member.id.replace(/[০-৯]/g, (match) => banglaDigitsMap[match as keyof typeof banglaDigitsMap] || match);
+  const numericId = parseInt(cleanIdStr.replace(/\D/gi, ''), 10);
+  
+  // Format member's number as 2-digit pad (or more if greater than 99)
+  let idNumberStr = "01";
+  if (!isNaN(numericId) && numericId > 0) {
+    idNumberStr = numericId < 10 ? `0${numericId}` : numericId.toString();
+  } else {
+    idNumberStr = cleanIdStr.trim() || "01";
+  }
+
+  // Determine main name starting letter by stripping common titles & prefixes
+  let name = member.name || "";
+  name = name.replace(/\s+/g, " ").trim();
+
+  const prefixesBengali = [
+    "মো:", "মোঃ", "মে:", "মেঃ", "মা:", "মাঃ", "মুহা:", "মোহাম্মদ", "মুহাম্মদ", "মোসা:", "মোসাম্মত", "মোসাম্মৎ", "এমডি",
+    "আব্দুস", "আব্দুল", "আব্দুর", "আবু", "সৈয়দ", "সৈয়দা", "বেগম"
+  ];
+
+  const prefixesEnglish = [
+    "MD.", "MD", "MR.", "MR", "MRS.", "MRS", "MS.", "MS", "DR.", "DR", "MOHAMMAD", "MUHAMMAD", "MOHAMED", "MOUHAMAD",
+    "ABDUL", "ABDUS", "ABDUR", "ABU", "SYED"
+  ];
+
+  let words = name.split(" ");
+  let changed = true;
+  while (changed && words.length > 1) {
+    changed = false;
+    const firstWord = words[0];
+    const firstWordUpper = firstWord.toUpperCase();
+    
+    if (prefixesEnglish.includes(firstWordUpper) || prefixesEnglish.includes(firstWordUpper.replace(/\.$/, ""))) {
+      words.shift();
+      changed = true;
+      continue;
+    }
+    
+    if (prefixesBengali.includes(firstWord) || prefixesBengali.includes(firstWord.replace(/[:ঃমোঃ]/g, ""))) {
+      words.shift();
+      changed = true;
+      continue;
+    }
+  }
+
+  const coreName = words.join(" ").trim() || name;
+  const firstChar = coreName.charAt(0);
+
+  let initialLetter = "S"; // Fallback
+  
+  if (/[a-zA-Z]/.test(firstChar)) {
+    initialLetter = firstChar.toUpperCase();
+  } else {
+    // Map Bengali character to equivalent English letter
+    const bengaliToEnglishMap: Record<string, string> = {
+      'অ': 'A', 'আ': 'A', 'ই': 'I', 'ঈ': 'I', 'উ': 'U', 'ঊ': 'U', 'এ': 'E', 'ঐ': 'A', 'ও': 'O', 'ঔ': 'O',
+      'ক': 'K', 'খ': 'K', 'গ': 'G', 'ঘ': 'G', 
+      'চ': 'C', 'ছ': 'C', 
+      'জ': 'J', 'ঝ': 'J', 'য': 'J',
+      'ট': 'T', 'ঠ': 'T', 'ত': 'T', 'থ': 'T',
+      'ড': 'D', 'ঢ': 'D', 'দ': 'D', 'ধ': 'D',
+      'ন': 'N', 'ণ': 'N',
+      'প': 'P', 'ফ': 'F',
+      'ব': 'B', 'ভ': 'V',
+      'ম': 'M',
+      'র': 'R',
+      'ল': 'L',
+      'শ': 'S', 'ষ': 'S', 'স': 'S',
+      'হ': 'H', 'য়': 'Y'
+    };
+    initialLetter = bengaliToEnglishMap[firstChar] || "S";
+  }
+
+  return `${initialLetter}-${idNumberStr}`;
+}
+
+// Convert single OKLCH color string to RGB/RGBA
+export function convertOklchToRgb(oklchStr: string): string {
+  // Normalize formatting (commas, slashes, spaces)
+  const normalized = oklchStr
+    .toLowerCase()
+    .replace(/[,/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // match oklch(L C H / A) or oklch(L C H)
+  const match = normalized.match(/oklch\(\s*([0-9.]+%?)\s+([0-9.]+)\s+([0-9.]+(deg|rad|turn)?)(?:\s+([0-9.]+%?))?\s*\)/);
+  if (!match) {
+    return oklchStr; // Return original if pattern didn't match
+  }
+
+  const lStr = match[1];
+  const cStr = match[2];
+  const hStr = match[3];
+  const aStr = match[5];
+
+  // Parse L (Lightness)
+  let L = 0;
+  if (lStr.endsWith('%')) {
+    L = parseFloat(lStr) / 100;
+  } else {
+    L = parseFloat(lStr);
+  }
+
+  // Parse C (Chroma)
+  const C = parseFloat(cStr);
+
+  // Parse H (Hue) - assumed to be degrees
+  const H = parseFloat(hStr);
+
+  // Parse A (Alpha)
+  let A = 1;
+  if (aStr) {
+    if (aStr.endsWith('%')) {
+      A = parseFloat(aStr) / 100;
+    } else {
+      A = parseFloat(aStr);
+    }
+  }
+
+  // OKLCH -> OKLAB
+  const H_rad = (H * Math.PI) / 180;
+  const a = C * Math.cos(H_rad);
+  const b_oklab = C * Math.sin(H_rad);
+
+  // OKLAB -> LMS
+  const L_lms = L + 0.3963377774 * a + 0.2158037573 * b_oklab;
+  const M_lms = L - 0.1055613458 * a - 0.0638541728 * b_oklab;
+  const S_lms = L - 0.0894841775 * a - 1.2914855480 * b_oklab;
+
+  // LMS cubic nonlinearities
+  const l_cube = L_lms * L_lms * L_lms;
+  const m_cube = M_lms * M_lms * M_lms;
+  const s_cube = S_lms * S_lms * S_lms;
+
+  // LMS^3 -> Linear sRGB
+  const r_linear = +4.0767416621 * l_cube - 3.3077115913 * m_cube + 0.2309699292 * s_cube;
+  const g_linear = -1.2684380046 * l_cube + 2.6097574011 * m_cube - 0.3413193965 * s_cube;
+  const b_linear = -0.0041960863 * l_cube - 0.7034186147 * m_cube + 1.7076147010 * s_cube;
+
+  // Linear sRGB -> Standard sRGB gamma compression
+  const r = r_linear <= 0.0031308 ? 12.92 * r_linear : 1.055 * Math.pow(r_linear, 1 / 2.4) - 0.055;
+  const g = g_linear <= 0.0031308 ? 12.92 * g_linear : 1.055 * Math.pow(g_linear, 1 / 2.4) - 0.055;
+  const b = b_linear <= 0.0031308 ? 12.92 * b_linear : 1.055 * Math.pow(b_linear, 1 / 2.4) - 0.055;
+
+  const R = Math.max(0, Math.min(255, Math.round(r * 255)));
+  const G = Math.max(0, Math.min(255, Math.round(g * 255)));
+  const B = Math.max(0, Math.min(255, Math.round(b * 255)));
+
+  if (A < 1) {
+    return `rgba(${R}, ${G}, ${B}, ${A})`;
+  }
+  return `rgb(${R}, ${G}, ${B})`;
+}
+
+// Convert single OKLAB color string to RGB/RGBA
+export function convertOklabToRgb(oklabStr: string): string {
+  // Normalize formatting (commas, slashes, spaces)
+  const normalized = oklabStr
+    .toLowerCase()
+    .replace(/[,/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // match oklab(L a b / A) or oklab(L a b)
+  const match = normalized.match(/oklab\(\s*([0-9.-]+%?)\s+([0-9.-]+%?)\s+([0-9.-]+%?)(?:\s+([0-9.-]+%?))?\s*\)/);
+  if (!match) {
+    return oklabStr; // Return original if pattern didn't match
+  }
+
+  const lStr = match[1];
+  const aStr = match[2];
+  const bStr = match[3];
+  const alphaStr = match[4];
+
+  // Parse L (Lightness)
+  let L = 0;
+  if (lStr.endsWith('%')) {
+    L = parseFloat(lStr) / 100;
+  } else {
+    L = parseFloat(lStr);
+  }
+
+  // Parse a (green-red)
+  let a = 0;
+  if (aStr.endsWith('%')) {
+    a = (parseFloat(aStr) / 100) * 0.4;
+  } else {
+    a = parseFloat(aStr);
+  }
+
+  // Parse b (blue-yellow)
+  let b_oklab = 0;
+  if (bStr.endsWith('%')) {
+    b_oklab = (parseFloat(bStr) / 100) * 0.4;
+  } else {
+    b_oklab = parseFloat(bStr);
+  }
+
+  // Parse A (Alpha)
+  let A = 1;
+  if (alphaStr) {
+    if (alphaStr.endsWith('%')) {
+      A = parseFloat(alphaStr) / 100;
+    } else {
+      A = parseFloat(alphaStr);
+    }
+  }
+
+  // OKLAB -> LMS
+  const L_lms = L + 0.3963377774 * a + 0.2158037573 * b_oklab;
+  const M_lms = L - 0.1055613458 * a - 0.0638541728 * b_oklab;
+  const S_lms = L - 0.0894841775 * a - 1.2914855480 * b_oklab;
+
+  // LMS cubic nonlinearities
+  const l_cube = L_lms * L_lms * L_lms;
+  const m_cube = M_lms * M_lms * M_lms;
+  const s_cube = S_lms * S_lms * S_lms;
+
+  // LMS^3 -> Linear sRGB
+  const r_linear = +4.0767416621 * l_cube - 3.3077115913 * m_cube + 0.2309699292 * s_cube;
+  const g_linear = -1.2684380046 * l_cube + 2.6097574011 * m_cube - 0.3413193965 * s_cube;
+  const b_linear = -0.0041960863 * l_cube - 0.7034186147 * m_cube + 1.7076147010 * s_cube;
+
+  // Linear sRGB -> Standard sRGB gamma compression
+  const r = r_linear <= 0.0031308 ? 12.92 * r_linear : 1.055 * Math.pow(r_linear, 1 / 2.4) - 0.055;
+  const g = g_linear <= 0.0031308 ? 12.92 * g_linear : 1.055 * Math.pow(g_linear, 1 / 2.4) - 0.055;
+  const b = b_linear <= 0.0031308 ? 12.92 * b_linear : 1.055 * Math.pow(b_linear, 1 / 2.4) - 0.055;
+
+  const R = Math.max(0, Math.min(255, Math.round(r * 255)));
+  const G = Math.max(0, Math.min(255, Math.round(g * 255)));
+  const B = Math.max(0, Math.min(255, Math.round(b * 255)));
+
+  if (A < 1) {
+    return `rgba(${R}, ${G}, ${B}, ${A})`;
+  }
+  return `rgb(${R}, ${G}, ${B})`;
+}
+
+// Global replacer for oklch and oklab colors inside style value strings
+export function replaceOklchInString(str: string): string {
+  if (!str || typeof str !== 'string') {
+    return str;
+  }
+  let result = str;
+  if (result.includes('oklch')) {
+    result = result.replace(/oklch\([^)]+\)/g, (match) => {
+      try {
+        return convertOklchToRgb(match);
+      } catch (e) {
+        console.warn('Failed to convert OKLCH to RGB:', match, e);
+        return match;
+      }
+    });
+  }
+  if (result.includes('oklab')) {
+    result = result.replace(/oklab\([^)]+\)/g, (match) => {
+      try {
+        return convertOklabToRgb(match);
+      } catch (e) {
+        console.warn('Failed to convert OKLAB to RGB:', match, e);
+        return match;
+      }
+    });
+  }
+  return result;
+}
+
+// Download an HTML element as PNG image using html2canvas
+export async function downloadElementAsImage(elementId: string, fileName: string) {
+  const element = document.getElementById(elementId);
+  if (!element) {
+    console.error(`Element with id ${elementId} not found`);
+    return;
+  }
+
+  // Force a wide desktop layout context (at least 1200px) during capture to avoid responsive wrapping or cropping on mobile
+  const targetWidth = Math.max(element.scrollWidth, 1200);
+
+  // Backup original window.getComputedStyle
+  const originalGetComputedStyle = window.getComputedStyle;
+
+  // Intercept and proxy getComputedStyle calls to replace any oklch() or oklab() color outputs on the fly
+  window.getComputedStyle = function (el, pseudo) {
+    const style = originalGetComputedStyle(el, pseudo);
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === 'getPropertyValue') {
+          return function (propertyName: string) {
+            const val = target.getPropertyValue(propertyName);
+            if (typeof val === 'string' && (val.includes('oklch') || val.includes('oklab'))) {
+              return replaceOklchInString(val);
+            }
+            return val;
+          };
+        }
+        const val = target[prop as any] as any;
+        if (typeof val === 'function') {
+          return val.bind(target);
+        }
+        if (typeof val === 'string' && (val.includes('oklch') || val.includes('oklab'))) {
+          return replaceOklchInString(val);
+        }
+        return val;
+      }
+    }) as any;
+  };
+  
+  try {
+    const canvas = await html2canvas(element, {
+      scale: 2, // High resolution scaling
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      scrollX: 0,
+      scrollY: 0,
+      windowWidth: targetWidth,
+      windowHeight: 1400, // Tall window context for complete layout
+      ignoreElements: (el) => {
+        return el.classList.contains('no-print') || el.classList.contains('print-hide');
+      },
+      onclone: (clonedDoc) => {
+        const clonedElement = clonedDoc.getElementById(elementId);
+        if (clonedElement) {
+          // Force cloned element to stretch to its full content width
+          clonedElement.style.width = `${targetWidth}px`;
+          clonedElement.style.maxWidth = 'none';
+          clonedElement.style.overflow = 'visible';
+          clonedElement.style.height = 'auto';
+
+          // Force all internal scrollable containers to be fully visible (no scrollbar cropping)
+          const scrollContainers = clonedElement.querySelectorAll('.overflow-x-auto, [style*="overflow"]');
+          scrollContainers.forEach((container: any) => {
+            container.style.overflow = 'visible';
+            container.style.width = '100%';
+            container.style.maxWidth = 'none';
+          });
+
+          // Prevent tables from wrapping internally
+          const tables = clonedElement.querySelectorAll('table');
+          tables.forEach((table: any) => {
+            table.style.width = '100%';
+            table.style.maxWidth = 'none';
+            table.style.overflow = 'visible';
+          });
+        }
+
+        // Make sure body container inside clone is wide enough to avoid wrapping
+        clonedDoc.body.style.width = `${targetWidth}px`;
+        clonedDoc.body.style.maxWidth = 'none';
+        clonedDoc.body.style.overflow = 'visible';
+
+        // Clean inline styles in cloned elements to convert oklch/oklab to RGB
+        const allElements = clonedDoc.getElementsByTagName('*');
+        for (let i = 0; i < allElements.length; i++) {
+          const el = allElements[i] as HTMLElement;
+          if (el.style) {
+            for (let j = 0; j < el.style.length; j++) {
+              const key = el.style[j];
+              const val = el.style.getPropertyValue(key);
+              if (val && (val.includes('oklch') || val.includes('oklab'))) {
+                el.style.setProperty(key, replaceOklchInString(val));
+              }
+            }
+          }
+        }
+      }
+    });
+    
+    const image = canvas.toDataURL('image/png', 1.0);
+    const link = document.createElement('a');
+    link.download = `${fileName}.png`;
+    link.href = image;
+    link.click();
+  } catch (err) {
+    console.error('Error downloading image:', err);
+  } finally {
+    // Restore original getComputedStyle
+    window.getComputedStyle = originalGetComputedStyle;
+  }
+}
+

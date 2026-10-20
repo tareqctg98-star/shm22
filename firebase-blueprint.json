@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "Member": {
+      "title": "Member",
+      "description": "Association member profile details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique bangla ID character or similar" },
+        "name": { "type": "string" },
+        "mobile": { "type": "string" },
+        "address": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "password": { "type": "string" }
+      },
+      "required": ["id", "name", "mobile", "address", "createdAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "Member's deposits and returns",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "memberId": { "type": "string" },
+        "type": { "type": "string", "enum": ["deposit", "return"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "period": { "type": "string", "enum": ["prior", "since_12_march"] },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "memberId", "type", "amount", "date", "period", "note"]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "Loans issued or received from members / outsiders",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "borrowerName": { "type": "string" },
+        "memberId": { "type": "string" },
+        "type": { "type": "string", "enum": ["give", "receive"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "period": { "type": "string", "enum": ["prior", "since_12_march"] },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "borrowerName", "type", "amount", "date", "period", "note"]
+    },
+    "Income": {
+      "title": "Income",
+      "description": "Extra income categories and amounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "period": { "type": "string", "enum": ["prior", "since_12_march"] },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "category", "amount", "date", "period", "note"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Association expenses",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "period": { "type": "string", "enum": ["prior", "since_12_march"] },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "category", "amount", "date", "period", "note"]
+    },
+    "BankTransaction": {
+      "title": "BankTransaction",
+      "description": "Transactions in high-level bank accounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "bankName": { "type": "string" },
+        "type": { "type": "string", "enum": ["deposit", "withdraw"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "period": { "type": "string", "enum": ["prior", "since_12_march"] },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "bankName", "type", "amount", "date", "period", "note"]
+    },
+    "UserVisitLog": {
+      "title": "UserVisitLog",
+      "description": "Log of system or admin panel visits",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userRole": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "date": { "type": "string" },
+        "userAgent": { "type": "string" }
+      },
+      "required": ["id", "userRole", "userId", "userName", "date", "userAgent"]
+    }
+  },
+  "firestore": {
+    "members/{memberId}": {
+      "schema": "Member",
+      "description": "Collection of members"
+    },
+    "deposits/{depositId}": {
+      "schema": "Deposit",
+      "description": "Deposit transactions"
+    },
+    "loans/{loanId}": {
+      "schema": "Loan",
+      "description": "Loan tracker"
+    },
+    "incomes/{incomeId}": {
+      "schema": "Income",
+      "description": "Association income ledger"
+    },
+    "expenses/{expenseId}": {
+      "schema": "Expense",
+      "description": "Association expense ledger"
+    },
+    "bankTransactions/{bankId}": {
+      "schema": "BankTransaction",
+      "description": "Bank sync transactions"
+    },
+    "userVisitLogs/{logId}": {
+      "schema": "UserVisitLog",
+      "description": "Admin and user panel access visit logs"
+    }
+  }
+}

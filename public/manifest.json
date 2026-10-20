@@ -1,0 +1,61 @@
+{
+  "id": "/",
+  "name": "অ:ছৈ: শামশুল হুদা(রা:) স্মৃতি সংসদ",
+  "short_name": "স্মৃতি সংসদ",
+  "description": "সদস্য প্রোফাইল, ধার ব্যবস্থাপনা, আয়-ব্যয়, ব্যাংক ব্যালেন্স, এবং ক্যাশ ট্র্যাকিং অ্যাপ।",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "prefer_related_applications": false,
+  "background_color": "#022c22",
+  "theme_color": "#064e3b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "categories": [
+    "finance",
+    "social"
+  ],
+  "shortcuts": [
+    {
+      "name": "সদস্যদের তালিকা",
+      "url": "/#members",
+      "description": "সমিতির সদস্যদের বিবরণ ও জমার খাতা"
+    },
+    {
+      "name": "ঋণ খাতা",
+      "url": "/#loans",
+      "description": "ঋণ প্রদান ও কিস্তি আদায় খাতা"
+    }
+  ]
+}

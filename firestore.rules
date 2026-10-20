@@ -1,0 +1,151 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (default deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global helper primitives
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+    function incoming() { 
+      return request.resource.data; 
+    }
+    function existing() { 
+      return resource.data; 
+    }
+    function isSignedIn() { 
+      return request.auth != null; 
+    }
+
+    // Validation blueprints
+    function isValidMember(data) {
+      return data.keys().hasAll(['id', 'name', 'mobile', 'address', 'createdAt']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
+             data.mobile is string && data.mobile.size() > 0 && data.mobile.size() <= 30 &&
+             data.address is string && data.address.size() > 0 && data.address.size() <= 500 &&
+             data.createdAt is string && data.createdAt.size() <= 50;
+    }
+
+    function isValidDeposit(data) {
+      return data.keys().hasAll(['id', 'memberId', 'type', 'amount', 'date', 'period', 'note']) &&
+             data.keys().size() == 7 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.memberId is string && data.memberId.size() <= 128 &&
+             data.type is string && (data.type == 'deposit' || data.type == 'return') &&
+             data.amount is number && data.amount >= 0 &&
+             data.date is string && data.date.size() <= 50 &&
+             data.period is string && (data.period == 'prior' || data.period == 'since_12_march') &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll(['id', 'borrowerName', 'type', 'amount', 'date', 'period', 'note']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.borrowerName is string && data.borrowerName.size() > 0 && data.borrowerName.size() <= 200 &&
+             data.type is string && (data.type == 'give' || data.type == 'receive') &&
+             data.amount is number && data.amount >= 0 &&
+             data.date is string && data.date.size() <= 50 &&
+             data.period is string && (data.period == 'prior' || data.period == 'since_12_march') &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidIncome(data) {
+      return data.keys().hasAll(['id', 'category', 'amount', 'date', 'period', 'note']) &&
+             data.keys().size() == 6 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.category is string && data.category.size() > 0 && data.category.size() <= 200 &&
+             data.amount is number && data.amount >= 0 &&
+             data.date is string && data.date.size() <= 50 &&
+             data.period is string && (data.period == 'prior' || data.period == 'since_12_march') &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'category', 'amount', 'date', 'period', 'note']) &&
+             data.keys().size() == 6 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.category is string && data.category.size() > 0 && data.category.size() <= 200 &&
+             data.amount is number && data.amount >= 0 &&
+             data.date is string && data.date.size() <= 50 &&
+             data.period is string && (data.period == 'prior' || data.period == 'since_12_march') &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidBankTransaction(data) {
+      return data.keys().hasAll(['id', 'bankName', 'type', 'amount', 'date', 'period', 'note']) &&
+             data.keys().size() == 7 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.bankName is string && data.bankName.size() > 0 && data.bankName.size() <= 200 &&
+             data.type is string && (data.type == 'deposit' || data.type == 'withdraw') &&
+             data.amount is number && data.amount >= 0 &&
+             data.date is string && data.date.size() <= 50 &&
+             data.period is string && (data.period == 'prior' || data.period == 'since_12_march') &&
+             data.note is string && data.note.size() <= 500;
+    }
+
+    function isValidSystemConfig(data) {
+      return (data.keys().hasAll(['seeded']) && data.keys().size() == 1 && data.seeded is bool) ||
+             (data.keys().hasAll(['logoBase64']) && data.keys().size() <= 2);
+    }
+
+    function isValidUserVisitLog(data) {
+      return data.keys().hasAll(['id', 'userRole', 'userId', 'userName', 'date', 'userAgent']) &&
+             data.keys().size() == 6 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userRole is string && data.userRole.size() <= 50 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() <= 200 &&
+             data.date is string && data.date.size() <= 100 &&
+             data.userAgent is string && data.userAgent.size() <= 500;
+    }
+
+    // Resource endpoints mapping
+    match /members/{memberId} {
+      allow read, delete: if true;
+      allow create, update: if isValidMember(incoming());
+    }
+
+    match /deposits/{depositId} {
+      allow read, delete: if true;
+      allow create, update: if isValidDeposit(incoming());
+    }
+
+    match /loans/{loanId} {
+      allow read, delete: if true;
+      allow create, update: if isValidLoan(incoming());
+    }
+
+    match /incomes/{incomeId} {
+      allow read, delete: if true;
+      allow create, update: if isValidIncome(incoming());
+    }
+
+    match /expenses/{expenseId} {
+      allow read, delete: if true;
+      allow create, update: if isValidExpense(incoming());
+    }
+
+    match /bankTransactions/{bankId} {
+      allow read, delete: if true;
+      allow create, update: if isValidBankTransaction(incoming());
+    }
+
+    match /system_config/{configId} {
+      allow read: if true;
+      allow create, update: if isValidSystemConfig(incoming());
+    }
+
+    match /userVisitLogs/{logId} {
+      allow read, delete: if true;
+      allow create, update: if isValidUserVisitLog(incoming());
+    }
+
+    match /test/{testId} {
+      allow read: if true;
+    }
+  }
+}
