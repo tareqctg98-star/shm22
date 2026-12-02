@@ -80,7 +80,7 @@ service cloud.firestore {
              data.keys().size() == 7 &&
              data.id is string && data.id.size() <= 128 &&
              data.bankName is string && data.bankName.size() > 0 && data.bankName.size() <= 200 &&
-             data.type is string && (data.type == 'deposit' || data.type == 'withdraw') &&
+             data.type is string && (data.type == 'deposit' || data.type == 'withdraw' || data.type == 'profit') &&
              data.amount is number && data.amount >= 0 &&
              data.date is string && data.date.size() <= 50 &&
              data.period is string && (data.period == 'prior' || data.period == 'since_12_march') &&

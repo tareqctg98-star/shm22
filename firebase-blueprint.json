@@ -81,7 +81,7 @@
       "properties": {
         "id": { "type": "string" },
         "bankName": { "type": "string" },
-        "type": { "type": "string", "enum": ["deposit", "withdraw"] },
+        "type": { "type": "string", "enum": ["deposit", "withdraw", "profit"] },
         "amount": { "type": "number" },
         "date": { "type": "string" },
         "period": { "type": "string", "enum": ["prior", "since_12_march"] },

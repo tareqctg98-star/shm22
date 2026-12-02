@@ -698,9 +698,37 @@ export default function App() {
 
   const handleAddBankTransaction = async (tx: Omit<BankTransaction, 'id'>) => {
     const newId = `bank-${Date.now()}`;
-    const newTx = { ...tx, id: newId };
+    const safeNote = (tx.note || '').trim() || (
+      tx.type === 'deposit'
+        ? 'ব্যাংক হিসাবে টাকা জমা'
+        : tx.type === 'profit'
+        ? 'ব্যাংক প্রদত্ত লভ্যাংশ'
+        : 'ব্যাংক হিসাব থেকে ক্যাশ উত্তোলন'
+    );
+    const newTx: BankTransaction = {
+      ...tx,
+      id: newId,
+      note: safeNote.slice(0, 500)
+    };
     setBankTransactions(prev => [...prev, newTx]);
     await saveBankTransactionToFirestore(newTx);
+
+    if (tx.type === 'profit') {
+      const linkedIncomeId = `inc-${newId}`;
+      const incomeNote = (tx.note || '').trim()
+        ? `${tx.bankName} — ${(tx.note || '').trim()}`
+        : `${tx.bankName} (ব্যাংক প্রদত্ত লভ্যাংশ)`;
+      const linkedIncome: IncomeTransaction = {
+        id: linkedIncomeId,
+        category: 'ব্যাংক লভ্যাংশ প্রাপ্তি',
+        amount: tx.amount,
+        date: tx.date,
+        period: tx.period,
+        note: incomeNote.slice(0, 500)
+      };
+      setIncomes(prev => [...prev, linkedIncome]);
+      await saveIncomeToFirestore(linkedIncome);
+    }
   };
 
   const handleBatchImport = async (importedMembers: Member[], importedDeposits: DepositTransaction[]) => {
@@ -772,11 +800,33 @@ export default function App() {
     if (found) {
       await saveIncomeToFirestore({ ...found, ...updatedData });
     }
+    if (id.startsWith('inc-bank-')) {
+      const linkedBankId = id.replace(/^inc-/, '');
+      const linkedBank = bankTransactions.find(b => b.id === linkedBankId && b.type === 'profit');
+      if (linkedBank) {
+        const bankUpdates: Partial<BankTransaction> = {};
+        if (updatedData.amount !== undefined) bankUpdates.amount = updatedData.amount;
+        if (updatedData.date !== undefined) bankUpdates.date = updatedData.date;
+        if (updatedData.period !== undefined) bankUpdates.period = updatedData.period;
+        if (updatedData.note !== undefined) bankUpdates.note = String(updatedData.note).slice(0, 500);
+        const updatedBank = { ...linkedBank, ...bankUpdates };
+        setBankTransactions(prev => prev.map(b => b.id === linkedBankId ? updatedBank : b));
+        await saveBankTransactionToFirestore(updatedBank);
+      }
+    }
   };
 
   const handleDeleteIncome = async (id: string) => {
     setIncomes(prev => prev.filter(i => i.id !== id));
     await deleteIncomeFromFirestore(id);
+    if (id.startsWith('inc-bank-')) {
+      const linkedBankId = id.replace(/^inc-/, '');
+      const linkedBank = bankTransactions.find(b => b.id === linkedBankId && b.type === 'profit');
+      if (linkedBank) {
+        setBankTransactions(prev => prev.filter(b => b.id !== linkedBankId));
+        await deleteBankTransactionFromFirestore(linkedBankId);
+      }
+    }
   };
 
   const handleUpdateExpense = async (id: string, updatedData: any) => {
@@ -1092,9 +1142,22 @@ export default function App() {
       await deleteIncomeFromFirestore(id);
       setExpenses(prev => prev.filter(e => e.id !== id));
       await deleteExpenseFromFirestore(id);
+      if (id.startsWith('inc-bank-')) {
+        const linkedBankId = id.replace(/^inc-/, '');
+        const linkedBank = bankTransactions.find(b => b.id === linkedBankId && b.type === 'profit');
+        if (linkedBank) {
+          setBankTransactions(prev => prev.filter(b => b.id !== linkedBankId));
+          await deleteBankTransactionFromFirestore(linkedBankId);
+        }
+      }
     } else if (category === 'bank') {
       setBankTransactions(prev => prev.filter(b => b.id !== id));
       await deleteBankTransactionFromFirestore(id);
+      const linkedIncomeId = `inc-${id}`;
+      if (incomes.some(i => i.id === linkedIncomeId)) {
+        setIncomes(prev => prev.filter(i => i.id !== linkedIncomeId));
+        await deleteIncomeFromFirestore(linkedIncomeId);
+      }
     }
     
     setSettingsFeedback({
@@ -1136,6 +1199,20 @@ export default function App() {
       });
       if (foundInc) {
         await saveIncomeToFirestore({ ...foundInc, ...updatedData });
+        if (id.startsWith('inc-bank-')) {
+          const linkedBankId = id.replace(/^inc-/, '');
+          const linkedBank = bankTransactions.find(b => b.id === linkedBankId && b.type === 'profit');
+          if (linkedBank) {
+            const bankUpdates: Partial<BankTransaction> = {};
+            if (updatedData.amount !== undefined) bankUpdates.amount = updatedData.amount;
+            if (updatedData.date !== undefined) bankUpdates.date = updatedData.date;
+            if (updatedData.period !== undefined) bankUpdates.period = updatedData.period;
+            if (updatedData.note !== undefined) bankUpdates.note = String(updatedData.note).slice(0, 500);
+            const updatedBank = { ...linkedBank, ...bankUpdates };
+            setBankTransactions(prev => prev.map(b => b.id === linkedBankId ? updatedBank : b));
+            await saveBankTransactionToFirestore(updatedBank);
+          }
+        }
       }
 
       setExpenses(prev => {
@@ -1152,7 +1229,32 @@ export default function App() {
       setBankTransactions(prev => prev.map(b => b.id === id ? { ...b, ...updatedData } : b));
       const found = bankTransactions.find(b => b.id === id);
       if (found) {
-        await saveBankTransactionToFirestore({ ...found, ...updatedData });
+        const mergedBank = { ...found, ...updatedData };
+        await saveBankTransactionToFirestore(mergedBank);
+        const linkedIncomeId = `inc-${id}`;
+        if (mergedBank.type === 'profit') {
+          const existingInc = incomes.find(i => i.id === linkedIncomeId);
+          const incomeNote = mergedBank.note
+            ? `${mergedBank.bankName} — ${mergedBank.note}`
+            : `${mergedBank.bankName} (ব্যাংক প্রদত্ত লভ্যাংশ)`;
+          const syncedIncome: IncomeTransaction = {
+            id: linkedIncomeId,
+            category: existingInc?.category || 'ব্যাংক লভ্যাংশ প্রাপ্তি',
+            amount: mergedBank.amount,
+            date: mergedBank.date,
+            period: mergedBank.period,
+            note: incomeNote.slice(0, 500)
+          };
+          setIncomes(prev =>
+            prev.some(i => i.id === linkedIncomeId)
+              ? prev.map(i => i.id === linkedIncomeId ? syncedIncome : i)
+              : [...prev, syncedIncome]
+          );
+          await saveIncomeToFirestore(syncedIncome);
+        } else if (incomes.some(i => i.id === linkedIncomeId)) {
+          setIncomes(prev => prev.filter(i => i.id !== linkedIncomeId));
+          await deleteIncomeFromFirestore(linkedIncomeId);
+        }
       }
     }
 
@@ -2333,8 +2435,18 @@ export default function App() {
                                             {formatBengaliCurrency(item.amount)}
                                           </td>
                                           <td className="py-2 px-3 text-center border-r border-stone-200">
-                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.type === 'deposit' ? 'bg-emerald-50 text-emerald-805 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-150'}`}>
-                                              {item.type === 'deposit' ? (language === 'en' ? 'Deposit' : 'জমা') : (language === 'en' ? 'Withdraw' : 'উত্তোলন')}
+                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${
+                                              item.type === 'deposit'
+                                                ? 'bg-emerald-50 text-emerald-805 border border-emerald-200'
+                                                : item.type === 'profit'
+                                                ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                                : 'bg-red-50 text-red-700 border border-red-150'
+                                            }`}>
+                                              {item.type === 'deposit'
+                                                ? (language === 'en' ? 'Deposit' : 'জমা')
+                                                : item.type === 'profit'
+                                                ? (language === 'en' ? 'Profit' : 'লভ্যাংশ')
+                                                : (language === 'en' ? 'Withdraw' : 'উত্তোলন')}
                                             </span>
                                           </td>
                                           <td className="py-2 px-3 text-stone-605 border-r border-stone-200 text-[10px]">
@@ -2734,6 +2846,7 @@ export default function App() {
                           className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
                         >
                           <option value="deposit">{language === 'en' ? 'Deposit (ব্যাংক জমা)' : 'ব্যাংক আমানত জমা (Deposit)'}</option>
+                          <option value="profit">{language === 'en' ? 'Bank Profit (ব্যাংক প্রদত্ত লভ্যাংশ)' : 'ব্যাংক প্রদত্ত লভ্যাংশ (Profit)'}</option>
                           <option value="withdraw">{language === 'en' ? 'Withdraw (ব্যাংক উত্তোলন)' : 'ব্যাংক থেকে উত্তোলন (Withdraw)'}</option>
                         </select>
                       </div>

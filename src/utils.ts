@@ -51,6 +51,7 @@ export interface FinancialSummary {
   totalExpenses: number;
   netProfit: number;
   bankDeposits: number;
+  bankProfits: number;
   bankWithdrawals: number;
   bankBalance: number;
   endingCash: number;
@@ -101,13 +102,21 @@ export function calculateSummary(
   const priorExpSum = sumExp(priorExps);
   
   const priorBankDepSum = sumBank(priorBank.filter(b => b.type === 'deposit'));
+  const priorBankProfitSum = sumBank(priorBank.filter(b => b.type === 'profit'));
   const priorBankWithSum = sumBank(priorBank.filter(b => b.type === 'withdraw'));
 
+  // Only deduct bank profits from hand cash inflow if they are synced in incomes
+  const priorIncomeIds = new Set(priorIncs.map(i => i.id));
+  const priorSyncedBankProfitSum = sumBank(
+    priorBank.filter(b => b.type === 'profit' && priorIncomeIds.has(`inc-${b.id}`))
+  );
+
   // Prior Cash physical in-hand formula:
-  // incoming: deposits, loan receives, incomes, bank withdrawals
+  // incoming: deposits, loan receives, cash incomes, bank withdrawals
   // outgoing: returns, loan gives, expenses, bank deposits
+  // Note: bank profit credited directly to bank increases bank balance & total incomes, not hand cash
   const priorInflow = priorDepSum + priorLoanRecSum + priorIncSum + priorBankWithSum;
-  const priorOutflow = priorRetSum + priorLoanGiveSum + priorExpSum + priorBankDepSum;
+  const priorOutflow = priorRetSum + priorLoanGiveSum + priorExpSum + priorBankDepSum + priorSyncedBankProfitSum;
   const priorCashBalance = priorInflow - priorOutflow;
 
   // Let's filter transaction lists according to current filter
@@ -126,13 +135,21 @@ export function calculateSummary(
   const totalLoansRecovered = sumLoans(targetLoans.filter(l => l.type === 'receive'));
   const outstandingLoans = totalLoansGiven - totalLoansRecovered; // for selected period only (differential if filtered)
 
-  const totalIncomes = sumInc(targetIncomes);
+  const bankDeposits = sumBank(targetBank.filter(b => b.type === 'deposit'));
+  const bankProfits = sumBank(targetBank.filter(b => b.type === 'profit'));
+  const bankWithdrawals = sumBank(targetBank.filter(b => b.type === 'withdraw'));
+  const bankBalance = bankDeposits + bankProfits - bankWithdrawals;
+
+  // Check for any bank profit records not yet synced in incomes so totalIncomes always includes all bank profits
+  const targetIncomeIds = new Set(targetIncomes.map(i => i.id));
+  const unsyncedBankProfits = sumBank(
+    targetBank.filter(b => b.type === 'profit' && !targetIncomeIds.has(`inc-${b.id}`))
+  );
+  const syncedBankProfits = bankProfits - unsyncedBankProfits;
+
+  const totalIncomes = sumInc(targetIncomes) + unsyncedBankProfits;
   const totalExpenses = sumExp(targetExpenses);
   const netProfit = totalIncomes - totalExpenses;
-
-  const bankDeposits = sumBank(targetBank.filter(b => b.type === 'deposit'));
-  const bankWithdrawals = sumBank(targetBank.filter(b => b.type === 'withdraw'));
-  const bankBalance = bankDeposits - bankWithdrawals;
 
   // Setup openingCash based on periodFilter
   let openingCash = 0;
@@ -140,19 +157,19 @@ export function calculateSummary(
     openingCash = priorCashBalance;
   }
 
-  // Cash movement for selected target transactions
-  const targetInflow = totalDeposits + totalLoansRecovered + totalIncomes + bankWithdrawals;
-  const targetOutflow = totalReturns + totalLoansGiven + totalExpenses + bankDeposits;
+  // Cash movement for selected target transactions (synced bank profits go to bankBalance, not hand cash)
+  const targetInflow = totalDeposits + totalLoansRecovered + (totalIncomes - unsyncedBankProfits) + bankWithdrawals;
+  const targetOutflow = totalReturns + totalLoansGiven + totalExpenses + bankDeposits + syncedBankProfits;
   const endingCash = (periodFilter === 'since_12_march') 
     ? (openingCash + targetInflow - targetOutflow)
     : (targetInflow - targetOutflow);
 
   // Calculated Net Capital (নীট মূলধন স্থিতি) = Capital Contributions/Deposits - Returns + cumulative Profit
-  // Let's define cumulative or filtered Capital:
   // If registered since 12 march, opening capital can also carry forward from prior period (Prior Deposits - Prior Returns + Prior Incomes - Prior Expenses)
   let openingCapital = 0;
   if (periodFilter === 'since_12_march') {
-    openingCapital = (priorDepSum - priorRetSum) + (priorIncSum - priorExpSum);
+    const priorUnsyncedBankProfits = priorBankProfitSum - priorSyncedBankProfitSum;
+    openingCapital = (priorDepSum - priorRetSum) + ((priorIncSum + priorUnsyncedBankProfits) - priorExpSum);
   }
   
   const netCapital = (periodFilter === 'since_12_march')
@@ -171,6 +188,7 @@ export function calculateSummary(
     totalExpenses,
     netProfit,
     bankDeposits,
+    bankProfits,
     bankWithdrawals,
     bankBalance,
     endingCash,
@@ -186,7 +204,7 @@ export function calculateBankSpecificBalances(bankTransactions: BankTransaction[
     if (!balances[t.bankName]) {
       balances[t.bankName] = 0;
     }
-    if (t.type === 'deposit') {
+    if (t.type === 'deposit' || t.type === 'profit') {
       balances[t.bankName] += t.amount;
     } else {
       balances[t.bankName] -= t.amount;

@@ -114,7 +114,7 @@ export default function Dashboard({
 
   // Input states for bank
   const [bankName, setBankName] = useState('সোনালী ব্যাংক পিএলসি (Sonali Bank)');
-  const [bankType, setBankType] = useState<'deposit' | 'withdraw'>('deposit');
+  const [bankType, setBankType] = useState<'deposit' | 'withdraw' | 'profit'>('deposit');
   const [bankAmount, setBankAmount] = useState('');
   const [bankDate, setBankDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [bankPeriod, setBankPeriod] = useState<'prior' | 'since_12_march'>('since_12_march');
@@ -258,9 +258,22 @@ export default function Dashboard({
         amount: amt,
         date: bankDate,
         period: bankPeriod,
-        note: bankNote.trim() || (bankType === 'deposit' ? 'ব্যাংকে আমানত জমা' : 'ব্যাংক হিসাব থেকে উত্তোলন')
+        note: bankNote.trim() || (
+          bankType === 'deposit'
+            ? 'ব্যাংকে আমানত জমা'
+            : bankType === 'profit'
+            ? 'ব্যাংক প্রদত্ত লভ্যাংশ'
+            : 'ব্যাংক হিসাব থেকে উত্তোলন'
+        )
       });
-      triggerFeedback('success', `সাফল্যের সাথে ব্যাংকে ${bankType === 'deposit' ? 'জমা' : 'থেকে উত্তোলন'} পোস্টিং সফল হয়েছে!`);
+      triggerFeedback(
+        'success',
+        bankType === 'deposit'
+          ? 'সাফল্যের সাথে ব্যাংকে জমা পোস্টিং সফল হয়েছে!'
+          : bankType === 'profit'
+          ? 'ব্যাংক প্রদত্ত লভ্যাংশ সফলভাবে ব্যাংক ও আয়-ব্যয় খতিয়ানে পোস্টিং হয়েছে!'
+          : 'সাফল্যের সাথে ব্যাংক হতে উত্তোলন পোস্টিং সফল হয়েছে!'
+      );
       setBankAmount('');
       setBankNote('');
     } catch (err) {
@@ -913,28 +926,39 @@ export default function Dashboard({
 
                     <div>
                       <label className="block text-[11px] font-bold text-gray-750 mb-1 font-sans">ব্যাংক লেনদেনের ধরণ *</label>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <button
                           type="button"
                           onClick={() => setBankType('deposit')}
-                          className={`py-2 px-3 text-xs font-bold rounded-lg border text-center cursor-pointer transition ${
+                          className={`py-2 px-2.5 text-xs font-bold rounded-lg border text-center cursor-pointer transition ${
                             bankType === 'deposit'
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-500 font-extrabold ring-2 ring-emerald-300/30'
                               : 'bg-white text-gray-600 border-slate-200 hover:bg-slate-50'
                           }`}
                         >
-                          ব্যাংকে সঞ্চয় জমা (Deposit)
+                          ব্যাংকে জমা (+)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBankType('profit')}
+                          className={`py-2 px-2.5 text-xs font-bold rounded-lg border text-center cursor-pointer transition ${
+                            bankType === 'profit'
+                              ? 'bg-amber-50 text-amber-900 border-amber-500 font-extrabold ring-2 ring-amber-300/30'
+                              : 'bg-white text-gray-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          ব্যাংক প্রদত্ত লভ্যাংশ (+)
                         </button>
                         <button
                           type="button"
                           onClick={() => setBankType('withdraw')}
-                          className={`py-2 px-3 text-xs font-bold rounded-lg border text-center cursor-pointer transition ${
+                          className={`py-2 px-2.5 text-xs font-bold rounded-lg border text-center cursor-pointer transition ${
                             bankType === 'withdraw'
                               ? 'bg-rose-50 text-rose-800 border-rose-500 font-extrabold ring-2 ring-rose-300/30'
                               : 'bg-white text-gray-600 border-slate-200 hover:bg-slate-50'
                           }`}
                         >
-                          ব্যাংক হতে উত্তোলন (Withdraw)
+                          ব্যাংক হতে উত্তোলন (-)
                         </button>
                       </div>
                     </div>

@@ -579,8 +579,15 @@ export default function Transactions({
                           <tr key={i.id} className="hover:bg-emerald-50/10 transition-all">
                             <td className="py-2.5 px-2 font-sans text-[11px] text-slate-600">{toBanglaNumber(i.date)}</td>
                             <td className="py-2.5 px-2">
-                              <span className="font-bold text-gray-955 block">{i.category}</span>
-                              <span className="text-[10px] text-stone-450 max-w-[150px] truncate block font-light">{i.note}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-gray-955">{i.category}</span>
+                                {i.id.startsWith('inc-bank-') && (
+                                  <span className="text-[9px] bg-amber-100 text-amber-900 border border-amber-200 px-1.5 py-0.5 rounded font-bold">
+                                    ব্যাংক মেনু থেকে
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-stone-450 max-w-[200px] truncate block font-light">{i.note}</span>
                             </td>
                             <td className="py-2.5 px-2 text-center">
                               <span className="text-[9.5px] font-sans px-2.5 py-0.5 rounded-full font-bold bg-amber-50 text-amber-900">

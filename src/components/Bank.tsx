@@ -18,7 +18,7 @@ import { formatBengaliCurrency, calculateBankSpecificBalances, toBanglaNumber, d
 
 interface BankProps {
   bankTransactions: BankTransaction[];
-  onAddBankTransaction: (tx: Omit<BankTransaction, 'id'>) => void;
+  onAddBankTransaction: (tx: Omit<BankTransaction, 'id'>) => Promise<void> | void;
   selectedPeriod: 'all' | PeriodType;
   userRole?: 'admin' | 'member' | null;
 }
@@ -85,16 +85,18 @@ export default function Bank({
 
   // Form states
   const [bankName, setBankName] = useState(BANK_NAMES[0]);
-  const [txType, setTxType] = useState<'deposit' | 'withdraw'>('deposit');
+  const [txType, setTxType] = useState<'deposit' | 'withdraw' | 'profit'>('deposit');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [period, setPeriod] = useState<PeriodType>('since_12_march');
   const [note, setNote] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  // Compute balance for ALL 10 banks dynamically (drawn from complete history for absolute accurate checks)
+  // Compute balance for ALL 10 banks dynamically (includes deposits + profits - withdrawals)
   const bankSpecificBalances = calculateBankSpecificBalances(bankTransactions);
+  const selectedBankBalance = bankSpecificBalances[bankName] || 0;
 
   // Filter listings based on main selected period
   const filteredTransactions = bankTransactions.filter(t => {
@@ -107,19 +109,24 @@ export default function Bank({
     .filter(t => t.type === 'deposit')
     .reduce((sum, item) => sum + item.amount, 0);
 
+  const totalProfit = filteredTransactions
+    .filter(t => t.type === 'profit')
+    .reduce((sum, item) => sum + item.amount, 0);
+
   const totalWithdrawn = filteredTransactions
     .filter(t => t.type === 'withdraw')
     .reduce((sum, item) => sum + item.amount, 0);
 
-  const netPeriodBankBalance = totalDeposited - totalWithdrawn;
+  const netPeriodBankBalance = totalDeposited + totalProfit - totalWithdrawn;
 
   const triggerNotification = (message: string, type: 'success' | 'error') => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 4000);
   };
 
-  const handlePostBank = (e: React.FormEvent) => {
+  const handlePostBank = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!bankName) {
       triggerNotification('অনুগ্রহ করে একটি ব্যাংক অ্যাকাউন্ট নির্বাচন করুন।', 'error');
       return;
@@ -130,28 +137,41 @@ export default function Bank({
       return;
     }
 
-    // Safety check: Cannot withdraw more than specific bank's current cumulative balance
-    if (txType === 'withdraw') {
-      const currentBankBal = bankSpecificBalances[bankName] || 0;
-      if (amt > currentBankBal) {
-        triggerNotification(`উত্তোলন ভুল হয়েছে! ${bankName}-এ সর্বোচ্চ ব্যালেন্স ${formatBengaliCurrency(currentBankBal)}।`, 'error');
-        return;
-      }
+    const defaultNote =
+      txType === 'deposit'
+        ? 'ব্যাংক হিসাবে টাকা জমা'
+        : txType === 'profit'
+        ? 'ব্যাংক প্রদত্ত লভ্যাংশ'
+        : 'ব্যাংক হিসাব থেকে ক্যাশ উত্তোলন';
+
+    setIsSubmitting(true);
+    try {
+      await onAddBankTransaction({
+        bankName,
+        type: txType,
+        amount: amt,
+        date,
+        period,
+        note: (note.trim() || defaultNote).slice(0, 500)
+      });
+
+      // Reset Form
+      setAmount('');
+      setNote('');
+      triggerNotification(
+        txType === 'deposit'
+          ? 'ব্যাংকে আমানত জমা পোস্টিং হয়েছে!'
+          : txType === 'profit'
+          ? 'ব্যাংক প্রদত্ত লভ্যাংশ সফলভাবে ব্যাংক ও আয়-ব্যয় খতিয়ানে পোস্টিং হয়েছে!'
+          : 'ব্যাংক থেকে ক্যাশ উত্তোলন পোস্টিং হয়েছে!',
+        'success'
+      );
+    } catch (err) {
+      console.error('Failed to post bank transaction:', err);
+      triggerNotification('ব্যাংক লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    onAddBankTransaction({
-      bankName,
-      type: txType,
-      amount: amt,
-      date,
-      period,
-      note: note.trim() || (txType === 'deposit' ? 'ব্যাংক হিসাবে টাকা জমা' : 'ব্যাংক হিসাব থেকে ক্যাশ উত্তোলন')
-    });
-
-    // Reset Form
-    setAmount('');
-    setNote('');
-    triggerNotification(txType === 'deposit' ? 'ব্যাংকে আমানত জমা পোস্টিং হয়েছে!' : 'ব্যাংক থেকে ক্যাশ উত্তোলন পোস্টিং হয়েছে!', 'success');
   };
 
   return (
@@ -206,21 +226,26 @@ export default function Bank({
       </AnimatePresence>
 
       {/* Top Bank KPI Summary cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 print:hidden">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
         <div className="bg-white rounded-xl shadow p-5 border-l-4 border-emerald-600">
           <span className="text-xs text-slate-500 block">চলতি ব্যাংক তহবিল জমা (+)</span>
           <span className="text-xl font-bold text-emerald-700 block mt-2 font-mono">{formatBengaliCurrency(totalDeposited)}</span>
           <span className="text-[10px] text-gray-500 mt-1 block">নির্ধারিত মেয়াদে মোট ক্যাশ থেকে ব্যাংক ডিপোজিট।</span>
+        </div>
+        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-amber-500">
+          <span className="text-xs text-slate-500 block">ব্যাংক প্রদত্ত লভ্যাংশ (+)</span>
+          <span className="text-xl font-bold text-amber-700 block mt-2 font-mono">{formatBengaliCurrency(totalProfit)}</span>
+          <span className="text-[10px] text-gray-500 mt-1 block">ব্যাংক থেকে প্রাপ্ত মুনাফা (আয় খতিয়ানে যুক্ত)।</span>
         </div>
         <div className="bg-white rounded-xl shadow p-5 border-l-4 border-red-500">
           <span className="text-xs text-slate-500 block">চলতি ব্যাংক তহবিল উত্তোলন (-)</span>
           <span className="text-xl font-bold text-red-600 block mt-2 font-mono">{formatBengaliCurrency(totalWithdrawn)}</span>
           <span className="text-[10px] text-gray-500 mt-1 block">নির্ধারিত মেয়াদে মোট ব্যাংক থেকে ক্যাশ উইথড্র।</span>
         </div>
-        <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-xl shadow p-5 border-l-4 border-amber-500">
-          <span className="text-xs text-emerald-900 font-bold block">ব্যাংক নিট ব্যালেন্স বৃদ্ধি/হ্রাস</span>
+        <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-xl shadow p-5 border-l-4 border-emerald-800">
+          <span className="text-xs text-emerald-900 font-bold block">ব্যাংক নিট ব্যালেন্স</span>
           <span className="text-xl font-extrabold text-emerald-950 block mt-2 font-mono">{formatBengaliCurrency(netPeriodBankBalance)}</span>
-          <span className="text-[10px] text-emerald-850 mt-1 block">চলতি মেয়াদে ব্যাংক হিসাবের নেট তারল্য পরিবর্তন।</span>
+          <span className="text-[10px] text-emerald-850 mt-1 block">জমা + ব্যাংক লভ্যাংশ - উত্তোলন।</span>
         </div>
       </div>
 
@@ -231,19 +256,19 @@ export default function Bank({
           <div className="lg:col-span-5 bg-white rounded-xl shadow border border-emerald-100 p-5 self-start print:hidden">
           <h3 className="text-md md:text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
             <Landmark className="h-5 w-5 text-emerald-700" />
-            ব্যাংক ডিপোজিট ও উইথড্র তথ্য পোস্টিং
+            ব্যাংক জমা, উত্তোলন ও লভ্যাংশ পোস্টিং
           </h3>
 
           <form onSubmit={handlePostBank} className="space-y-4">
             
-            {/* Transaction Type: deposit vs withdraw */}
+            {/* Transaction Type: deposit vs profit vs withdraw */}
             <div>
               <label className="text-xs font-semibold text-gray-700 block mb-1">লেনদেনের ধরন *</label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setTxType('deposit')}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
                     txType === 'deposit' 
                       ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm' 
                       : 'bg-emerald-50 text-emerald-800 border-emerald-100 hover:bg-emerald-100'
@@ -253,8 +278,19 @@ export default function Bank({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTxType('profit')}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                    txType === 'profit' 
+                      ? 'bg-amber-600 border-amber-700 text-white shadow-sm' 
+                      : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  ব্যাংক প্রদত্ত লভ্যাংশ (+)
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTxType('withdraw')}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
                     txType === 'withdraw' 
                       ? 'bg-red-600 border-red-700 text-white shadow-sm' 
                       : 'bg-red-50 text-red-800 border-red-100 hover:bg-red-100'
@@ -263,11 +299,21 @@ export default function Bank({
                   ব্যাংক থেকে উত্তোলন (-)
                 </button>
               </div>
+              {txType === 'profit' && (
+                <p className="mt-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 font-medium leading-relaxed">
+                  💡 ব্যাংক প্রদত্ত লভ্যাংশ পোস্টিং দিলে এটি সংশ্লিষ্ট ব্যাংকের ব্যালেন্সে যোগ হওয়ার পাশাপাশি স্বয়ংক্রিয়ভাবে <strong>আয় ও ব্যয়</strong> মেনুতেও আয় হিসেবে দেখাবে।
+                </p>
+              )}
             </div>
 
             {/* Bank dropdown selection */}
             <div>
-              <label className="text-xs font-semibold text-gray-750 block mb-1">ব্যাংকের নাম *</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-gray-750 block">ব্যাংকের নাম *</label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+                  বর্তমান ব্যালেন্স: {formatBengaliCurrency(selectedBankBalance)}
+                </span>
+              </div>
               <select
                 value={bankName}
                 onChange={(e) => setBankName(e.target.value)}
@@ -343,7 +389,7 @@ export default function Bank({
               <label className="text-xs font-semibold text-gray-700 block mb-1">সংক্ষিপ্ত বিবরণ/নোট</label>
               <input
                 type="text"
-                placeholder="উদাঃ পূবালী ব্যাংক সঞ্চয়ী রসিদ ১০৫"
+                placeholder={txType === 'profit' ? 'উদাঃ পূবালী ব্যাংক ষাণ্মাসিক লভ্যাংশ প্রদান' : 'উদাঃ পূবালী ব্যাংক সঞ্চয়ী রসিদ ১০৫'}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50"
@@ -352,9 +398,10 @@ export default function Bank({
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 border-b-2 border-emerald-950 text-xs font-bold text-white shadow-md flex items-center justify-center gap-2 cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 border-b-2 border-emerald-950 text-xs font-bold text-white shadow-md flex items-center justify-center gap-2 cursor-pointer"
             >
-              ব্যাংক লেনদেন সাবমিট করুন
+              {isSubmitting ? 'সংরক্ষণ হচ্ছে...' : txType === 'profit' ? 'ব্যাংক লভ্যাংশ সাবমিট করুন' : 'ব্যাংক লেনদেন সাবমিট করুন'}
             </button>
           </form>
         </div>
@@ -406,14 +453,15 @@ export default function Bank({
                     <th className="py-2.5 px-2">তারিখ</th>
                     <th className="py-2.5 px-2">ব্যাংক হিসাবের বিবরণ</th>
                     <th className="py-2.5 px-2 text-center">লেনদেন ও বিভাজক</th>
-                    <th className="py-2.5 px-2 text-right">আমানত জমা (+)</th>
+                    <th className="py-2.5 px-2 text-right">নগদ জমা (+)</th>
+                    <th className="py-2.5 px-2 text-right">ব্যাংক লভ্যাংশ (+)</th>
                     <th className="py-2.5 px-2 text-right">নগদ উত্তোলন (-)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {filteredTransactions.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-stone-400 font-light text-stone-500">
+                      <td colSpan={6} className="py-8 text-center text-stone-400 font-light text-stone-500">
                         এই মেয়াদের উপযুক্ত কোনো ব্যাংক ট্রানজেকশন মেলেনি!
                       </td>
                     </tr>
@@ -423,9 +471,9 @@ export default function Bank({
                       .sort((a,b) => b.date.localeCompare(a.date))
                       .map((t) => (
                         <tr key={t.id} className="hover:bg-amber-50/10 transition-all">
-                          <td className="py-2.5 px-2 font-sans text-[11px] text-slate-650">{toBanglaNumber(t.date)}</td>
+                          <td className="py-2.5 px-2 font-sans text-[11px] text-slate-650 whitespace-nowrap">{toBanglaNumber(t.date)}</td>
                           <td className="py-2.5 px-2">
-                            <span className="font-bold block w-[160px] truncate">{t.bankName}</span>
+                            <span className="font-bold block w-[150px] truncate">{t.bankName}</span>
                             <span className="text-[9px] text-stone-400 font-sans block max-w-[150px] truncate">{t.note}</span>
                           </td>
                           <td className="py-2.5 px-2 text-center">
@@ -433,9 +481,11 @@ export default function Bank({
                               <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold ${
                                 t.type === 'deposit' 
                                   ? 'bg-emerald-50 text-emerald-800' 
+                                  : t.type === 'profit'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                   : 'bg-red-50 text-red-800'
                               }`}>
-                                {t.type === 'deposit' ? 'জমা' : 'উত্তোলন'}
+                                {t.type === 'deposit' ? 'জমা' : t.type === 'profit' ? 'লভ্যাংশ' : 'উত্তোলন'}
                               </span>
                               <span className="text-[8px] text-stone-400">
                                 {t.period === 'since_12_march' ? '১২ মার্চ থেকে' : 'পুরাতন জমার খাতা'}
@@ -444,6 +494,9 @@ export default function Bank({
                           </td>
                           <td className="py-2.5 px-2 text-right font-bold text-emerald-700 font-sans">
                             {t.type === 'deposit' ? formatBengaliCurrency(t.amount) : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-bold text-amber-700 font-sans">
+                            {t.type === 'profit' ? formatBengaliCurrency(t.amount) : '—'}
                           </td>
                           <td className="py-2.5 px-2 text-right font-bold text-red-600 font-sans">
                             {t.type === 'withdraw' ? formatBengaliCurrency(t.amount) : '—'}
@@ -457,6 +510,9 @@ export default function Bank({
                     <td colSpan={3} className="py-2.5 px-2 text-right font-bold">সর্বমোট হিসাব:</td>
                     <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-800">
                       {formatBengaliCurrency(totalDeposited)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono font-bold text-amber-800">
+                      {formatBengaliCurrency(totalProfit)}
                     </td>
                     <td className="py-2.5 px-2 text-right font-mono font-bold text-red-650">
                       {formatBengaliCurrency(totalWithdrawn)}

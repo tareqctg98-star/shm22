@@ -53,7 +53,7 @@ export interface ExpenseTransaction {
 export interface BankTransaction {
   id: string;
   bankName: string;
-  type: 'deposit' | 'withdraw'; // deposit = জমা, withdraw = উত্তোলন
+  type: 'deposit' | 'withdraw' | 'profit'; // deposit = জমা, withdraw = উত্তোলন, profit = ব্যাংক প্রদত্ত লভ্যাংশ
   amount: number;
   date: string;
   period: PeriodType;
