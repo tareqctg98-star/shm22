@@ -58,6 +58,24 @@ export interface FinancialSummary {
   netCapital: number; // Net capital = Total Deposits - Total Returns + Incomes - Expenses
 }
 
+export function isBankProfitIncomeCategory(category?: string): boolean {
+  const cat = (category || '').trim();
+  return (
+    cat === 'ব্যাংক লভ্যাংশ প্রাপ্তি' ||
+    cat === 'ব্যাংক প্রদত্ত লভ্যাংশ' ||
+    cat.includes('ব্যাংক লভ্যাংশ')
+  );
+}
+
+export function isUnlinkedBankProfitIncome(
+  inc: IncomeTransaction,
+  bankProfitIncomeIds: Set<string>
+): boolean {
+  if (bankProfitIncomeIds.has(inc.id)) return false;
+  if (inc.id === 'inc-1779776955917') return false; // Legacy prior-period settled dividend in mockData
+  return isBankProfitIncomeCategory(inc.category);
+}
+
 export function calculateSummary(
   periodFilter: 'all' | PeriodType,
   deposits: DepositTransaction[],
@@ -85,6 +103,10 @@ export function calculateSummary(
   const sumExp = (list: ExpenseTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
   const sumBank = (list: BankTransaction[]) => list.reduce((sum, item) => sum + item.amount, 0);
 
+  const allBankProfitIncomeIds = new Set(
+    bankTransactions.filter(b => b.type === 'profit').map(b => `inc-${b.id}`)
+  );
+
   // 1. Calculate historical Prior values to determine Opening Cash and Opening Capital if needed
   const priorDeps = deposits.filter(d => d.period === 'prior');
   const priorLoans = loans.filter(l => l.period === 'prior');
@@ -105,18 +127,27 @@ export function calculateSummary(
   const priorBankProfitSum = sumBank(priorBank.filter(b => b.type === 'profit'));
   const priorBankWithSum = sumBank(priorBank.filter(b => b.type === 'withdraw'));
 
-  // Only deduct bank profits from hand cash inflow if they are synced in incomes
+  // Bank profits (both linked bankTransactions and unlinked bank profit entries in incomes)
+  // stay in bankBalance and NEVER enter Hand Cash (priorCashBalance) until withdrawn.
   const priorIncomeIds = new Set(priorIncs.map(i => i.id));
   const priorSyncedBankProfitSum = sumBank(
     priorBank.filter(b => b.type === 'profit' && priorIncomeIds.has(`inc-${b.id}`))
   );
+  const priorDirectBankProfitIncomes = sumInc(
+    priorIncs.filter(i => isUnlinkedBankProfitIncome(i, allBankProfitIncomeIds))
+  );
 
   // Prior Cash physical in-hand formula:
-  // incoming: deposits, loan receives, cash incomes, bank withdrawals
+  // incoming: deposits, loan receives, cash-only incomes, bank withdrawals
   // outgoing: returns, loan gives, expenses, bank deposits
-  // Note: bank profit credited directly to bank increases bank balance & total incomes, not hand cash
   const priorInflow = priorDepSum + priorLoanRecSum + priorIncSum + priorBankWithSum;
-  const priorOutflow = priorRetSum + priorLoanGiveSum + priorExpSum + priorBankDepSum + priorSyncedBankProfitSum;
+  const priorOutflow =
+    priorRetSum +
+    priorLoanGiveSum +
+    priorExpSum +
+    priorBankDepSum +
+    priorSyncedBankProfitSum +
+    priorDirectBankProfitIncomes;
   const priorCashBalance = priorInflow - priorOutflow;
 
   // Let's filter transaction lists according to current filter
@@ -136,7 +167,11 @@ export function calculateSummary(
   const outstandingLoans = totalLoansGiven - totalLoansRecovered; // for selected period only (differential if filtered)
 
   const bankDeposits = sumBank(targetBank.filter(b => b.type === 'deposit'));
-  const bankProfits = sumBank(targetBank.filter(b => b.type === 'profit'));
+  const bankProfitRecords = sumBank(targetBank.filter(b => b.type === 'profit'));
+  const directBankProfitIncomes = sumInc(
+    targetIncomes.filter(i => isUnlinkedBankProfitIncome(i, allBankProfitIncomeIds))
+  );
+  const bankProfits = bankProfitRecords + directBankProfitIncomes;
   const bankWithdrawals = sumBank(targetBank.filter(b => b.type === 'withdraw'));
   const bankBalance = bankDeposits + bankProfits - bankWithdrawals;
 
@@ -145,7 +180,7 @@ export function calculateSummary(
   const unsyncedBankProfits = sumBank(
     targetBank.filter(b => b.type === 'profit' && !targetIncomeIds.has(`inc-${b.id}`))
   );
-  const syncedBankProfits = bankProfits - unsyncedBankProfits;
+  const syncedBankProfits = bankProfitRecords - unsyncedBankProfits;
 
   const totalIncomes = sumInc(targetIncomes) + unsyncedBankProfits;
   const totalExpenses = sumExp(targetExpenses);
@@ -157,9 +192,15 @@ export function calculateSummary(
     openingCash = priorCashBalance;
   }
 
-  // Cash movement for selected target transactions (synced bank profits go to bankBalance, not hand cash)
+  // Cash movement for selected target transactions (all bank profits go to bankBalance, NOT hand cash)
   const targetInflow = totalDeposits + totalLoansRecovered + (totalIncomes - unsyncedBankProfits) + bankWithdrawals;
-  const targetOutflow = totalReturns + totalLoansGiven + totalExpenses + bankDeposits + syncedBankProfits;
+  const targetOutflow =
+    totalReturns +
+    totalLoansGiven +
+    totalExpenses +
+    bankDeposits +
+    syncedBankProfits +
+    directBankProfitIncomes;
   const endingCash = (periodFilter === 'since_12_march') 
     ? (openingCash + targetInflow - targetOutflow)
     : (targetInflow - targetOutflow);

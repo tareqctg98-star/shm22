@@ -15,14 +15,15 @@ import {
   CheckCircle2,
   Image
 } from 'lucide-react';
-import { IncomeTransaction, ExpenseTransaction, PeriodType } from '../types';
-import { formatBengaliCurrency, toBanglaNumber, downloadElementAsImage } from '../utils';
+import { IncomeTransaction, ExpenseTransaction, BankTransaction, BANK_NAMES, PeriodType } from '../types';
+import { formatBengaliCurrency, toBanglaNumber, downloadElementAsImage, isBankProfitIncomeCategory } from '../utils';
 
 interface TransactionsProps {
   incomes: IncomeTransaction[];
   expenses: ExpenseTransaction[];
   onAddIncome: (inc: Omit<IncomeTransaction, 'id'>) => void;
   onAddExpense: (exp: Omit<ExpenseTransaction, 'id'>) => void;
+  onAddBankTransaction?: (tx: Omit<BankTransaction, 'id'>) => Promise<void> | void;
   onUpdateIncome: (id: string, updated: Partial<IncomeTransaction>) => void;
   onDeleteIncome: (id: string) => void;
   onUpdateExpense: (id: string, updated: Partial<ExpenseTransaction>) => void;
@@ -43,6 +44,7 @@ export default function Transactions({
   expenses,
   onAddIncome,
   onAddExpense,
+  onAddBankTransaction,
   onUpdateIncome,
   onDeleteIncome,
   onUpdateExpense,
@@ -200,6 +202,7 @@ export default function Transactions({
 
   // Form states
   const [category, setCategory] = useState('');
+  const [selectedBankName, setSelectedBankName] = useState(BANK_NAMES[0]);
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [period, setPeriod] = useState<PeriodType>('since_12_march');
@@ -248,7 +251,9 @@ export default function Transactions({
     setTimeout(() => setNotification(null), 4000);
   };
 
-  const handlePostTransaction = (e: React.FormEvent) => {
+  const isPostingBankProfit = activeTab === 'income' && isBankProfitIncomeCategory(category);
+
+  const handlePostTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!category.trim()) {
       triggerNotification('অনুগ্রহ করে হিসাব ক্যাটাগরি খাত নির্বাচন করুন বা লিখুন।', 'error');
@@ -261,14 +266,26 @@ export default function Transactions({
     }
 
     if (activeTab === 'income') {
-      onAddIncome({
-        category: category.trim(),
-        amount: amt,
-        date,
-        period,
-        note: note.trim() || 'সাধারণ আয় পোস্টিং'
-      });
-      triggerNotification('আয়ের সফল খতিয়ান পোস্টিং দেওয়া হয়েছে!', 'success');
+      if (isPostingBankProfit && onAddBankTransaction) {
+        await onAddBankTransaction({
+          bankName: selectedBankName,
+          type: 'profit',
+          amount: amt,
+          date,
+          period,
+          note: note.trim() || category.trim() || 'ব্যাংক প্রদত্ত লভ্যাংশ'
+        });
+        triggerNotification('ব্যাংক লভ্যাংশ সরাসরি ব্যাংক জমার সাথে ও আয়ের খতিয়ানে যুক্ত হয়েছে (হাতে নগদে নয়)!', 'success');
+      } else {
+        onAddIncome({
+          category: category.trim(),
+          amount: amt,
+          date,
+          period,
+          note: note.trim() || 'সাধারণ আয় পোস্টিং'
+        });
+        triggerNotification('আয়ের সফল খতিয়ান পোস্টিং দেওয়া হয়েছে!', 'success');
+      }
     } else {
       onAddExpense({
         category: category.trim(),
@@ -402,6 +419,28 @@ export default function Transactions({
                   className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
                 />
               </div>
+
+              {isPostingBankProfit && (
+                <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  {onAddBankTransaction && (
+                    <div>
+                      <label className="text-[11px] font-bold text-amber-950 block mb-1">কোন ব্যাংক থেকে লভ্যাংশ পাওয়া গেছে? *</label>
+                      <select
+                        value={selectedBankName}
+                        onChange={(e) => setSelectedBankName(e.target.value)}
+                        className="w-full text-xs px-2.5 py-2 rounded-lg border border-amber-300 bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      >
+                        {BANK_NAMES.map((name, idx) => (
+                          <option key={idx} value={name}>{name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-amber-900 font-medium leading-relaxed">
+                    💡 ব্যাংক লভ্যাংশ সরাসরি নির্বাচিত <strong>ব্যাংকের ব্যালেন্স</strong> ও <strong>আয়ের খতিয়ানে</strong> যুক্ত হবে; ব্যাংক থেকে উত্তোলন না করা পর্যন্ত <strong>হাতে নগদে</strong> দেখানো হবে না।
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -581,9 +620,9 @@ export default function Transactions({
                             <td className="py-2.5 px-2">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-bold text-gray-955">{i.category}</span>
-                                {i.id.startsWith('inc-bank-') && (
+                                {(i.id.startsWith('inc-bank-') || (i.id !== 'inc-1779776955917' && isBankProfitIncomeCategory(i.category))) && (
                                   <span className="text-[9px] bg-amber-100 text-amber-900 border border-amber-200 px-1.5 py-0.5 rounded font-bold">
-                                    ব্যাংক মেনু থেকে
+                                    ব্যাংক জমায় যুক্ত (হাতে নগদ নয়)
                                   </span>
                                 )}
                               </div>

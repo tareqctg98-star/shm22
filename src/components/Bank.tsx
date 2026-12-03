@@ -13,11 +13,12 @@ import {
   Printer,
   Image
 } from 'lucide-react';
-import { BankTransaction, BANK_NAMES, PeriodType } from '../types';
-import { formatBengaliCurrency, calculateBankSpecificBalances, toBanglaNumber, downloadElementAsImage } from '../utils';
+import { BankTransaction, IncomeTransaction, BANK_NAMES, PeriodType } from '../types';
+import { formatBengaliCurrency, calculateBankSpecificBalances, toBanglaNumber, downloadElementAsImage, isUnlinkedBankProfitIncome } from '../utils';
 
 interface BankProps {
   bankTransactions: BankTransaction[];
+  incomes?: IncomeTransaction[];
   onAddBankTransaction: (tx: Omit<BankTransaction, 'id'>) => Promise<void> | void;
   selectedPeriod: 'all' | PeriodType;
   userRole?: 'admin' | 'member' | null;
@@ -32,6 +33,7 @@ const cleanAndConvertDigits = (val: string) => {
 
 export default function Bank({
   bankTransactions,
+  incomes = [],
   onAddBankTransaction,
   selectedPeriod,
   userRole
@@ -104,20 +106,44 @@ export default function Bank({
     return t.period === selectedPeriod;
   });
 
+  const bankProfitIncomeIds = new Set(
+    bankTransactions.filter(b => b.type === 'profit').map(b => `inc-${b.id}`)
+  );
+  const unlinkedBankProfitIncomes = incomes.filter(inc => {
+    if (selectedPeriod !== 'all' && inc.period !== selectedPeriod) return false;
+    return isUnlinkedBankProfitIncome(inc, bankProfitIncomeIds);
+  });
+
   // Calculate total bank stats for target period filter
   const totalDeposited = filteredTransactions
     .filter(t => t.type === 'deposit')
     .reduce((sum, item) => sum + item.amount, 0);
 
-  const totalProfit = filteredTransactions
-    .filter(t => t.type === 'profit')
-    .reduce((sum, item) => sum + item.amount, 0);
+  const totalProfit =
+    filteredTransactions
+      .filter(t => t.type === 'profit')
+      .reduce((sum, item) => sum + item.amount, 0) +
+    unlinkedBankProfitIncomes.reduce((sum, item) => sum + item.amount, 0);
 
   const totalWithdrawn = filteredTransactions
     .filter(t => t.type === 'withdraw')
     .reduce((sum, item) => sum + item.amount, 0);
 
   const netPeriodBankBalance = totalDeposited + totalProfit - totalWithdrawn;
+
+  const displayBankRows = [
+    ...filteredTransactions.map(t => ({ ...t, isFromIncomeLedger: false })),
+    ...unlinkedBankProfitIncomes.map(inc => ({
+      id: inc.id,
+      bankName: inc.note && inc.note.trim() && inc.note !== 'সাধারণ আয় পোস্টিং' ? inc.note : 'ব্যাংক (আয় খতিয়ান হতে)',
+      type: 'profit' as const,
+      amount: inc.amount,
+      date: inc.date,
+      period: inc.period,
+      note: inc.category,
+      isFromIncomeLedger: true
+    }))
+  ].sort((a, b) => b.date.localeCompare(a.date));
 
   const triggerNotification = (message: string, type: 'success' | 'error') => {
     setNotification({ message, type });
@@ -301,7 +327,7 @@ export default function Bank({
               </div>
               {txType === 'profit' && (
                 <p className="mt-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 font-medium leading-relaxed">
-                  💡 ব্যাংক প্রদত্ত লভ্যাংশ পোস্টিং দিলে এটি সংশ্লিষ্ট ব্যাংকের ব্যালেন্সে যোগ হওয়ার পাশাপাশি স্বয়ংক্রিয়ভাবে <strong>আয় ও ব্যয়</strong> মেনুতেও আয় হিসেবে দেখাবে।
+                  💡 ব্যাংক প্রদত্ত লভ্যাংশ পোস্টিং দিলে এটি সংশ্লিষ্ট ব্যাংকের ব্যালেন্স ও <strong>আয় ও ব্যয়</strong> খতিয়ানে যুক্ত হবে; তবে ব্যাংক থেকে উত্তোলন না করা পর্যন্ত <strong>হাতে নগদে</strong> দেখানো হবে না।
                 </p>
               )}
             </div>
@@ -423,7 +449,7 @@ export default function Bank({
                 <History className="h-4.5 w-4.5 text-emerald-600" />
                 <span>ব্যাংকিং লেনদেনের বিবরণী বহী</span>
                 <span className="text-[10px] bg-slate-100 py-0.5 px-2.5 rounded-full font-sans font-semibold text-slate-600">
-                  মোট ট্রানজেকশন: {toBanglaNumber(filteredTransactions.length)} টি
+                  মোট ট্রানজেকশন: {toBanglaNumber(displayBankRows.length)} টি
                 </span>
               </span>
               <div className="flex items-center gap-1.5">
@@ -459,17 +485,14 @@ export default function Bank({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredTransactions.length === 0 ? (
+                  {displayBankRows.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-stone-400 font-light text-stone-500">
                         এই মেয়াদের উপযুক্ত কোনো ব্যাংক ট্রানজেকশন মেলেনি!
                       </td>
                     </tr>
                   ) : (
-                    filteredTransactions
-                      .slice()
-                      .sort((a,b) => b.date.localeCompare(a.date))
-                      .map((t) => (
+                    displayBankRows.map((t) => (
                         <tr key={t.id} className="hover:bg-amber-50/10 transition-all">
                           <td className="py-2.5 px-2 font-sans text-[11px] text-slate-650 whitespace-nowrap">{toBanglaNumber(t.date)}</td>
                           <td className="py-2.5 px-2">

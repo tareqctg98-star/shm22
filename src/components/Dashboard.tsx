@@ -23,7 +23,7 @@ import {
   Calendar,
   ChevronDown
 } from 'lucide-react';
-import { FinancialSummary, formatBengaliCurrency, toBanglaNumber, getDigitalIdForMember } from '../utils';
+import { FinancialSummary, formatBengaliCurrency, toBanglaNumber, getDigitalIdForMember, isBankProfitIncomeCategory } from '../utils';
 import { Member, DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, BankTransaction, BANK_NAMES, PeriodType } from '../types';
 
 interface DashboardProps {
@@ -107,6 +107,7 @@ export default function Dashboard({
   // Input states for income_expense
   const [incExpCategory, setIncExpCategory] = useState<'income' | 'expense'>('income');
   const [incExpSource, setIncExpSource] = useState('');
+  const [incExpBankName, setIncExpBankName] = useState(BANK_NAMES[0]);
   const [incExpAmount, setIncExpAmount] = useState('');
   const [incExpDate, setIncExpDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [incExpPeriod, setIncExpPeriod] = useState<'prior' | 'since_12_march'>('since_12_march');
@@ -210,8 +211,18 @@ export default function Dashboard({
     }
     setIsSubmitting(true);
     try {
+      const isQuickBankProfit = incExpCategory === 'income' && isBankProfitIncomeCategory(incExpSource);
       if (incExpCategory === 'income') {
-        if (onAddIncome) {
+        if (isQuickBankProfit && onAddBankTransaction) {
+          await onAddBankTransaction({
+            bankName: incExpBankName,
+            type: 'profit',
+            amount: amt,
+            date: incExpDate,
+            period: incExpPeriod,
+            note: incExpNote.trim() || incExpSource.trim() || 'ব্যাংক প্রদত্ত লভ্যাংশ'
+          });
+        } else if (onAddIncome) {
           await onAddIncome({
             category: incExpSource.trim(),
             amount: amt,
@@ -231,7 +242,12 @@ export default function Dashboard({
           });
         }
       }
-      triggerFeedback('success', `সাফল্যের সাথে ${incExpCategory === 'income' ? 'আয়' : 'ব্যয়'} পোস্টিং সফল হয়েছে!`);
+      triggerFeedback(
+        'success',
+        isQuickBankProfit
+          ? 'ব্যাংক লভ্যাংশ সরাসরি ব্যাংক জমায় ও আয় খতিয়ানে যুক্ত হয়েছে (হাতে নগদে নয়)!'
+          : `সাফল্যের সাথে ${incExpCategory === 'income' ? 'আয়' : 'ব্যয়'} পোস্টিং সফল হয়েছে!`
+      );
       setIncExpAmount('');
       setIncExpSource('');
       setIncExpNote('');
@@ -838,6 +854,28 @@ export default function Dashboard({
                       />
                     </div>
 
+                    {incExpCategory === 'income' && isBankProfitIncomeCategory(incExpSource) && (
+                      <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        {onAddBankTransaction && (
+                          <div>
+                            <label className="block text-[11px] font-bold text-amber-950 mb-1 font-sans">ব্যাংক নির্বাচন করুন *</label>
+                            <select
+                              value={incExpBankName}
+                              onChange={(e) => setIncExpBankName(e.target.value)}
+                              className="w-full text-xs p-2 border border-amber-300 rounded-lg bg-white text-emerald-950 font-sans font-bold"
+                            >
+                              {BANK_NAMES.map(name => (
+                                <option key={name} value={name}>{name}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                        <p className="text-[11px] text-amber-900 font-medium leading-relaxed">
+                          💡 ব্যাংক লভ্যাংশ সরাসরি ব্যাংকের ব্যালেন্স ও আয় খতিয়ানে যুক্ত হবে; উত্তোলন না করা পর্যন্ত হাতে নগদে যোগ হবে না।
+                        </p>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-[11px] font-bold text-gray-750 mb-1 font-sans">টাকার পরিমাণ (টাকা) *</label>
@@ -961,6 +999,11 @@ export default function Dashboard({
                           ব্যাংক হতে উত্তোলন (-)
                         </button>
                       </div>
+                      {bankType === 'profit' && (
+                        <p className="mt-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-medium leading-relaxed">
+                          💡 ব্যাংক লভ্যাংশ সরাসরি ব্যাংকের ব্যালেন্স ও আয় খতিয়ানে যোগ হবে; উত্তোলন না করা পর্যন্ত হাতে নগদে দেখাবে না।
+                        </p>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

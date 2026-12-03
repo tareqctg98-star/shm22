@@ -1640,6 +1640,7 @@ export default function App() {
               expenses={expenses}
               onAddIncome={handleAddIncome}
               onAddExpense={handleAddExpense}
+              onAddBankTransaction={handleAddBankTransaction}
               onUpdateIncome={handleUpdateIncome}
               onDeleteIncome={handleDeleteIncome}
               onUpdateExpense={handleUpdateExpense}
@@ -1652,6 +1653,7 @@ export default function App() {
           {activeTab === 'bank' && (
             <Bank 
               bankTransactions={bankTransactions}
+              incomes={incomes}
               onAddBankTransaction={handleAddBankTransaction}
               selectedPeriod={selectedPeriod}
               userRole={userRole}
