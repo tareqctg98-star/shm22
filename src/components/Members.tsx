@@ -82,6 +82,87 @@ const cleanAndConvertId = (val: string) => {
   return cleaned;
 };
 
+const BENGALI_MONTH_NAMES = [
+  'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+  'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'
+];
+
+// Calculate member deposit status from Dec 2024 baseline (60,500 BDT) + 500 BDT/month ongoing
+const calculateMemberDepositDueStatus = (netDepositedAll: number, referenceDate: Date = new Date()) => {
+  const BASE_DEC_2024 = 60500;
+  const MONTHLY_RATE = 500;
+  const currentYear = referenceDate.getFullYear();
+  const currentMonthIdx = referenceDate.getMonth(); // 0..11
+  const ongoingMonths = Math.max(0, (currentYear - 2024) * 12 + (currentMonthIdx - 11));
+  const ongoingExpected = ongoingMonths * MONTHLY_RATE;
+  const totalExpectedTillNow = BASE_DEC_2024 + ongoingExpected;
+  const diff = totalExpectedTillNow - netDepositedAll;
+  const dueAmount = Math.max(0, diff);
+  const advanceAmount = Math.max(0, -diff);
+
+  const baseCovered = Math.min(BASE_DEC_2024, Math.max(0, netDepositedAll));
+  const baseDue = Math.max(0, BASE_DEC_2024 - baseCovered);
+  const paidAfterBase = Math.max(0, netDepositedAll - BASE_DEC_2024);
+  const paidOngoingMonths = Math.floor(paidAfterBase / MONTHLY_RATE);
+  const ongoingDue = Math.max(0, ongoingExpected - paidAfterBase);
+
+  const dueWholeMonths = Math.floor(dueAmount / MONTHLY_RATE);
+  const dueRemainder = dueAmount % MONTHLY_RATE;
+  const advanceWholeMonths = Math.floor(advanceAmount / MONTHLY_RATE);
+  const advanceRemainder = advanceAmount % MONTHLY_RATE;
+
+  const dueMonthsEquivalent = dueAmount > 0 ? Math.round((dueAmount / MONTHLY_RATE) * 10) / 10 : 0;
+  const advanceMonthsEquivalent = advanceAmount > 0 ? Math.round((advanceAmount / MONTHLY_RATE) * 10) / 10 : 0;
+
+  let monthStatusBadge = 'হালনাগাদ (০ মাস)';
+  if (dueAmount > 0) {
+    if (dueRemainder === 0) {
+      monthStatusBadge = `${toBanglaNumber(dueWholeMonths)} মাস বকেয়া`;
+    } else if (dueWholeMonths > 0) {
+      monthStatusBadge = `${toBanglaNumber(dueWholeMonths)} মাস + ${formatBengaliCurrency(dueRemainder)} বকেয়া`;
+    } else {
+      monthStatusBadge = `${formatBengaliCurrency(dueRemainder)} বকেয়া`;
+    }
+  } else if (advanceAmount > 0) {
+    if (advanceRemainder === 0) {
+      monthStatusBadge = `${toBanglaNumber(advanceWholeMonths)} মাস অগ্রিম`;
+    } else if (advanceWholeMonths > 0) {
+      monthStatusBadge = `${toBanglaNumber(advanceWholeMonths)} মাস + ${formatBengaliCurrency(advanceRemainder)} অগ্রিম`;
+    } else {
+      monthStatusBadge = `${formatBengaliCurrency(advanceRemainder)} অগ্রিম`;
+    }
+  }
+
+  const coveragePercent = totalExpectedTillNow > 0
+    ? Math.min(100, Math.max(0, Math.round((netDepositedAll / totalExpectedTillNow) * 100)))
+    : 100;
+  const currentMonthLabel = `${BENGALI_MONTH_NAMES[currentMonthIdx]} ${toBanglaNumber(currentYear)}`;
+
+  return {
+    baseTarget: BASE_DEC_2024,
+    monthlyRate: MONTHLY_RATE,
+    ongoingMonths,
+    ongoingExpected,
+    totalExpectedTillNow,
+    dueAmount,
+    advanceAmount,
+    baseCovered,
+    baseDue,
+    paidAfterBase,
+    paidOngoingMonths,
+    ongoingDue,
+    dueWholeMonths,
+    dueRemainder,
+    advanceWholeMonths,
+    advanceRemainder,
+    dueMonthsEquivalent,
+    advanceMonthsEquivalent,
+    monthStatusBadge,
+    coveragePercent,
+    currentMonthLabel
+  };
+};
+
 export default function Members({
   members,
   deposits,
@@ -532,6 +613,9 @@ export default function Members({
 
   const roundedProfit = Math.round((proportionalProfit + Number.EPSILON) * 100) / 100;
 
+  // Member Deposit Target & Due/Advance Months Calculation (Dec 2024 base 60,500 + 500/month)
+  const depositDueStatus = calculateMemberDepositDueStatus(memberBalanceAll);
+
   // Handle Registration of new Member
   const handleRegisterMember = (e: React.FormEvent) => {
     e.preventDefault();
@@ -958,6 +1042,163 @@ export default function Members({
           </div>
         )}
 
+        {/* Member Deposit Baseline (Dec 2024 = 60,500) & Ongoing Monthly (500/mo) Advance/Due Breakdown */}
+        <div className="print-hide bg-white rounded-2xl border border-[#CBD5E1] shadow-xs overflow-hidden">
+          <div className="bg-[#0F213E] text-white px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-[#1A3561] border border-[#C6933A]/40 shrink-0">
+                <Coins className="h-4 w-4 text-[#D8A24A]" />
+              </div>
+              <div>
+                <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                  মাসিক আমানত ও অগ্রিম/বকেয়া হিসাব ({depositDueStatus.currentMonthLabel} পর্যন্ত)
+                </h3>
+                <p className="text-[11px] text-slate-300 font-sans">
+                  ২০২৪ ডিসেম্বর পর্যন্ত নির্ধারিত বেইজ ৳৬০,৫০০ + চলমান প্রতি মাসে ৳৫০০ করে হিসাব
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+              {depositDueStatus.dueAmount > 0 ? (
+                <>
+                  <span className="px-3 py-1 rounded-lg bg-red-500/20 border border-red-400/40 text-red-200 text-xs font-extrabold tabular-nums">
+                    {depositDueStatus.monthStatusBadge} ({formatBengaliCurrency(depositDueStatus.dueAmount)})
+                  </span>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPostingCategory('deposit');
+                        setDepType('deposit');
+                        setDepPeriod('since_12_march');
+                        setDepAmount(String(depositDueStatus.dueAmount));
+                        setDepNote(`বকেয়া মাসিক আমানত পরিশোধ (${depositDueStatus.monthStatusBadge})`);
+                        setIsPostingModalOpen(true);
+                      }}
+                      className="px-3 py-1 rounded-lg bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] text-xs font-extrabold transition cursor-pointer flex items-center gap-1 shadow-xs"
+                    >
+                      <PlusCircle className="h-3.5 w-3.5" />
+                      <span>বকেয়া জমা করুন</span>
+                    </button>
+                  )}
+                </>
+              ) : depositDueStatus.advanceAmount > 0 ? (
+                <span className="px-3 py-1 rounded-lg bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold tabular-nums">
+                  {depositDueStatus.monthStatusBadge} ({formatBengaliCurrency(depositDueStatus.advanceAmount)})
+                </span>
+              ) : (
+                <span className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-extrabold">
+                  হালনাগাদ · ০ মাস বকেয়া
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-3.5 sm:p-4 space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-[#F7F5EE]/70 p-3">
+                <span className="text-[10.5px] font-bold text-slate-500 block">২০২৪ ডিসে. পর্যন্ত বেইজ</span>
+                <span className="text-sm sm:text-base font-black text-[#0F213E] font-sans tabular-nums block mt-0.5">
+                  {formatBengaliCurrency(depositDueStatus.baseTarget)}
+                </span>
+                <span className="text-[10px] text-slate-500 block mt-0.5 font-sans">
+                  {depositDueStatus.baseDue > 0
+                    ? `জমা ${formatBengaliCurrency(depositDueStatus.baseCovered)} · ঘাটতি ${formatBengaliCurrency(depositDueStatus.baseDue)}`
+                    : 'বেইজ ৳৬০,৫০০ পূর্ণ জমা আছে'}
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-[#F7F5EE]/70 p-3">
+                <span className="text-[10.5px] font-bold text-slate-500 block">
+                  চলমান ({toBanglaNumber(depositDueStatus.ongoingMonths)} মাস × ৳৫০০)
+                </span>
+                <span className="text-sm sm:text-base font-black text-[#0F213E] font-sans tabular-nums block mt-0.5">
+                  {formatBengaliCurrency(depositDueStatus.ongoingExpected)}
+                </span>
+                <span className="text-[10px] text-slate-500 block mt-0.5 font-sans">
+                  জানু ২০২৫ – {depositDueStatus.currentMonthLabel}
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-[#C6933A]/40 bg-[#FDF8EC] p-3">
+                <span className="text-[10.5px] font-bold text-[#8C6219] block">এ পর্যন্ত মোট নির্ধারিত</span>
+                <span className="text-sm sm:text-base font-black text-[#9A6E1C] font-sans tabular-nums block mt-0.5">
+                  {formatBengaliCurrency(depositDueStatus.totalExpectedTillNow)}
+                </span>
+                <span className="text-[10px] text-[#8C6219]/80 block mt-0.5 font-sans">
+                  বেইজ + চলমান ({toBanglaNumber(depositDueStatus.ongoingMonths)} মাস)
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                <span className="text-[10.5px] font-bold text-emerald-700 block">মোট জমাকৃত আমানত</span>
+                <span className="text-sm sm:text-base font-black text-emerald-800 font-sans tabular-nums block mt-0.5">
+                  {formatBengaliCurrency(memberBalanceAll)}
+                </span>
+                <span className="text-[10px] text-emerald-700/80 block mt-0.5 font-sans">
+                  বেইজের পর {toBanglaNumber(depositDueStatus.paidOngoingMonths)} মাসের (৳{toBanglaNumber(depositDueStatus.paidAfterBase)}) জমা
+                </span>
+              </div>
+
+              <div
+                className={`col-span-2 lg:col-span-1 rounded-xl border-2 p-3 ${
+                  depositDueStatus.dueAmount > 0
+                    ? 'border-red-300 bg-red-50/90'
+                    : 'border-emerald-300 bg-emerald-50/90'
+                }`}
+              >
+                <span
+                  className={`text-[10.5px] font-bold block ${
+                    depositDueStatus.dueAmount > 0 ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {depositDueStatus.dueAmount > 0
+                    ? 'বকেয়া মাস ও টাকার পরিমাণ'
+                    : depositDueStatus.advanceAmount > 0
+                    ? 'অগ্রিম মাস ও টাকার পরিমাণ'
+                    : 'মাসিক আমানত স্ট্যাটাস'}
+                </span>
+                <span
+                  className={`text-sm sm:text-base font-black font-sans tabular-nums block mt-0.5 ${
+                    depositDueStatus.dueAmount > 0 ? 'text-red-700' : 'text-emerald-800'
+                  }`}
+                >
+                  {depositDueStatus.monthStatusBadge}
+                </span>
+                <span
+                  className={`text-[11px] font-extrabold block mt-0.5 font-sans tabular-nums ${
+                    depositDueStatus.dueAmount > 0 ? 'text-red-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {depositDueStatus.dueAmount > 0
+                    ? `প্রদেয় বকেয়া: ${formatBengaliCurrency(depositDueStatus.dueAmount)} (৳৫০০/মাস)`
+                    : depositDueStatus.advanceAmount > 0
+                    ? `অগ্রিম জমা: ${formatBengaliCurrency(depositDueStatus.advanceAmount)} (৳৫০০/মাস)`
+                    : 'মোট ৳০ বকেয়া · সম্পূর্ণ হালনাগাদ'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+                <span>নির্ধারিত আমানত আদায়ের হার</span>
+                <span className="font-sans tabular-nums text-[#0F213E]">
+                  {toBanglaNumber(depositDueStatus.coveragePercent)}% ({formatBengaliCurrency(memberBalanceAll)} / {formatBengaliCurrency(depositDueStatus.totalExpectedTillNow)})
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden border border-slate-200">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    depositDueStatus.dueAmount > 0 ? 'bg-[#C6933A]' : 'bg-emerald-600'
+                  }`}
+                  style={{ width: `${depositDueStatus.coveragePercent}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* A4 Page Presentation Stage (Always A4 Portrait 210mm x 297mm / 794px x 1123px with 12mm safe margin) */}
         <div
           ref={passbookStageRef}
@@ -1086,89 +1327,175 @@ export default function Members({
                           <div className="w-14 shrink-0" aria-hidden="true" />
                         </div>
 
-                        {/* Clean 2-Pair (4-Column) Metadata Table — no truncate/overflow:hidden, natural wrapping & extra vertical padding on row 1 */}
+                        {/* Clean 2-Pair (4-Column) Metadata Grid — fixed CSS Grid tracks (18/32/19/31%) so html2canvas & print never collapse */}
                         <div className="mt-4 border border-[#D8E1EC] rounded-xl overflow-visible bg-white/95">
-                          <table className="passbook-info-grid w-full border-collapse text-xs">
+                          <div className="passbook-info-grid w-full text-xs">
+                            <div
+                              className="passbook-info-row passbook-info-row-first border-b border-[#E5ECF4]"
+                              style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                            >
+                              <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                সদস্যের নাম:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4]">
+                                {selectedMember.name}
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                ঠিকানা / সমিতি:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold text-slate-900 font-sans">
+                                {selectedMember.address}
+                              </div>
+                            </div>
+
+                            <div
+                              className="passbook-info-row border-b border-[#E5ECF4]"
+                              style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                            >
+                              <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                সদস্য নম্বর:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold text-[#0C2B57] font-sans border-r border-[#E5ECF4]">
+                                {toBanglaNumber(selectedMember.id)}
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                মুদ্রণ তারিখ:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold text-[#0C2B57] font-sans">
+                                {printDateStr}
+                              </div>
+                            </div>
+
+                            <div
+                              className="passbook-info-row border-b border-[#E5ECF4]"
+                              style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                            >
+                              <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                হিসাব নম্বর:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold text-[#0C2B57] font-sans border-r border-[#E5ECF4]">
+                                {getDigitalIdForMember(selectedMember)}
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                নিট সঞ্চয় স্থিতি:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold text-[#0C2B57] font-sans tabular-nums">
+                                {formatBengaliCurrency(memberBalanceAll)}
+                              </div>
+                            </div>
+
+                            <div
+                              className="passbook-info-row"
+                              style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                            >
+                              <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                মোবাইল নম্বর:
+                              </div>
+                              <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4]">
+                                {toBanglaNumber(selectedMember.mobile)}
+                              </div>
+                              {showProfitAndDueInPassbook ? (
+                                <>
+                                  <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                    লভ্যাংশ ও বকেয়া:
+                                  </div>
+                                  <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold text-[#0C2B57] font-sans tabular-nums">
+                                    লভ্যাংশ {formatBengaliCurrency(roundedProfit)}
+                                    {memberOutstandingLoan > 0 ? ` / ঋণ ${formatBengaliCurrency(memberOutstandingLoan)}` : ''}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">
+                                    নিবন্ধন তারিখ:
+                                  </div>
+                                  <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold text-[#0C2B57] font-sans">
+                                    {formatPassbookDate(selectedMember.createdAt)}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Monthly Deposit, Due & Advance Summary (Placed directly after Member Info section inside A4 Passbook) */}
+                        <div className="mt-3 rounded-xl border border-[#0C2B57] overflow-hidden bg-white">
+                          <div className="bg-[#0C2B57] text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+                            <span className="font-bold tracking-wide leading-[1.4]">
+                              মাসিক আমানত ও অগ্রিম/বকেয়া হিসাব ({depositDueStatus.currentMonthLabel} পর্যন্ত)
+                            </span>
+                            <span className="text-[#F2C97D] font-semibold text-[10px] whitespace-nowrap leading-[1.4]">
+                              বেইজ: ডিসে. ২০২৪ + ৳৫০০/মাস · আদায় {toBanglaNumber(depositDueStatus.coveragePercent)}%
+                            </span>
+                          </div>
+                          <table className="passbook-due-table w-full border-collapse table-fixed text-[10px]">
+                            <colgroup>
+                              <col style={{ width: '16%' }} />
+                              <col style={{ width: '17%' }} />
+                              <col style={{ width: '16.5%' }} />
+                              <col style={{ width: '16.5%' }} />
+                              <col style={{ width: '17%' }} />
+                              <col style={{ width: '17%' }} />
+                            </colgroup>
+                            <thead>
+                              <tr className="bg-[#EDF3FA] text-[#0C2B57] font-bold border-b border-[#D8E1EC]">
+                                <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center whitespace-nowrap leading-[1.45]">২০২৪ ডিসে. বেইজ</th>
+                                <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center whitespace-nowrap leading-[1.45]">
+                                  চলমান ({toBanglaNumber(depositDueStatus.ongoingMonths)} × ৳৫০০)
+                                </th>
+                                <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center whitespace-nowrap leading-[1.45]">মোট নির্ধারিত</th>
+                                <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center whitespace-nowrap leading-[1.45]">মোট জমাকৃত</th>
+                                <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center whitespace-nowrap leading-[1.45]">বকেয়া (মাস ও টাকা)</th>
+                                <th className="py-1.5 px-1.5 text-center whitespace-nowrap leading-[1.45]">অগ্রিম (মাস ও টাকা)</th>
+                              </tr>
+                            </thead>
                             <tbody>
-                              <tr className="passbook-info-row passbook-info-row-first border-b border-[#E5ECF4]">
-                                <td className="passbook-meta-cell text-slate-500 font-medium w-[18%] border-r border-[#E5ECF4] align-top">
-                                  সদস্যের নাম:
+                              <tr className="bg-white font-sans font-bold text-[#0C2B57]">
+                                <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatBengaliCurrency(depositDueStatus.baseTarget)}
                                 </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[32%] border-r border-[#E5ECF4] align-top">
-                                  {selectedMember.name}
+                                <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatBengaliCurrency(depositDueStatus.ongoingExpected)}
                                 </td>
-                                <td className="passbook-meta-cell text-slate-500 font-medium w-[19%] border-r border-[#E5ECF4] align-top">
-                                  ঠিকানা / সমিতি:
+                                <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums whitespace-nowrap text-[#0C2B57] font-extrabold leading-[1.5]">
+                                  {formatBengaliCurrency(depositDueStatus.totalExpectedTillNow)}
                                 </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[31%] align-top">
-                                  {selectedMember.address}
-                                </td>
-                              </tr>
-
-                              <tr className="passbook-info-row border-b border-[#E5ECF4]">
-                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                  সদস্য নম্বর:
-                                </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans border-r border-[#E5ECF4] align-top">
-                                  {toBanglaNumber(selectedMember.id)}
-                                </td>
-                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                  মুদ্রণ তারিখ:
-                                </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans align-top">
-                                  {printDateStr}
-                                </td>
-                              </tr>
-
-                              <tr className="passbook-info-row border-b border-[#E5ECF4]">
-                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                  হিসাব নম্বর:
-                                </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans border-r border-[#E5ECF4] align-top">
-                                  {getDigitalIdForMember(selectedMember)}
-                                </td>
-                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                  নিট সঞ্চয় স্থিতি:
-                                </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans tabular-nums align-top">
+                                <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums whitespace-nowrap text-emerald-800 font-extrabold leading-[1.5]">
                                   {formatBengaliCurrency(memberBalanceAll)}
                                 </td>
-                              </tr>
-
-                              <tr className="passbook-info-row">
-                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                  মোবাইল নম্বর:
+                                <td
+                                  className={`py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums whitespace-nowrap font-extrabold leading-[1.5] ${
+                                    depositDueStatus.dueAmount > 0 ? 'text-red-700 bg-red-50/50' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {depositDueStatus.dueAmount > 0
+                                    ? `${
+                                        depositDueStatus.dueRemainder === 0
+                                          ? `${toBanglaNumber(depositDueStatus.dueWholeMonths)} মাস`
+                                          : `${toBanglaNumber(depositDueStatus.dueMonthsEquivalent)} মাস`
+                                      } · ${formatBengaliCurrency(depositDueStatus.dueAmount)}`
+                                    : '০ মাস · –'}
                                 </td>
-                                <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4] align-top">
-                                  {toBanglaNumber(selectedMember.mobile)}
+                                <td
+                                  className={`py-1.5 px-1.5 text-center tabular-nums whitespace-nowrap font-extrabold leading-[1.5] ${
+                                    depositDueStatus.advanceAmount > 0 ? 'text-emerald-700 bg-emerald-50/50' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {depositDueStatus.advanceAmount > 0
+                                    ? `${
+                                        depositDueStatus.advanceRemainder === 0
+                                          ? `${toBanglaNumber(depositDueStatus.advanceWholeMonths)} মাস`
+                                          : `${toBanglaNumber(depositDueStatus.advanceMonthsEquivalent)} মাস`
+                                      } · ${formatBengaliCurrency(depositDueStatus.advanceAmount)}`
+                                    : '–'}
                                 </td>
-                                {showProfitAndDueInPassbook ? (
-                                  <>
-                                    <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                      লভ্যাংশ ও বকেয়া:
-                                    </td>
-                                    <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans tabular-nums align-top">
-                                      লভ্যাংশ {formatBengaliCurrency(roundedProfit)}
-                                      {memberOutstandingLoan > 0 ? ` / ঋণ ${formatBengaliCurrency(memberOutstandingLoan)}` : ''}
-                                    </td>
-                                  </>
-                                ) : (
-                                  <>
-                                    <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
-                                      নিবন্ধন তারিখ:
-                                    </td>
-                                    <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans align-top">
-                                      {formatPassbookDate(selectedMember.createdAt)}
-                                    </td>
-                                  </>
-                                )}
                               </tr>
                             </tbody>
                           </table>
                         </div>
 
                         {/* Clean 6-Column Rounded Navy Passbook Table */}
-                        <div className="mt-4 overflow-visible rounded-xl border border-[#0C2B57]">
+                        <div className="mt-3 overflow-visible rounded-xl border border-[#0C2B57]">
                           <table className="w-full border-collapse text-[11px]">
                             <thead>
                               <tr className="bg-[#0C2B57] text-white text-[11px] font-bold">
@@ -1562,6 +1889,7 @@ export default function Members({
           }
           .meta-table {
             width: 100%;
+            table-layout: fixed;
             border-collapse: collapse;
             margin-bottom: 14px;
             border: 1px solid #D8E1EC;
@@ -1575,14 +1903,15 @@ export default function Members({
             line-height: 1.6 !important;
             overflow: visible !important;
             white-space: normal !important;
-            word-break: break-word !important;
+            word-break: normal !important;
+            overflow-wrap: normal !important;
           }
           .meta-table tr:first-child td {
             padding-top: 8px;
             padding-bottom: 8px;
           }
-          .meta-label { color: #64748B; font-weight: 500; width: 18%; }
-          .meta-val { color: #0C2B57; font-weight: 700; width: 32%; word-break: break-word; }
+          .meta-label { color: #64748B; font-weight: 500; }
+          .meta-val { color: #0C2B57; font-weight: 700; }
           .ledger-table {
             width: 100%;
             border-collapse: collapse;
@@ -1637,6 +1966,12 @@ export default function Members({
               </div>
 
               <table class="meta-table">
+                <colgroup>
+                  <col style="width: 18%;" />
+                  <col style="width: 32%;" />
+                  <col style="width: 19%;" />
+                  <col style="width: 31%;" />
+                </colgroup>
                 <tr>
                   <td class="meta-label">সদস্যের নাম:</td>
                   <td class="meta-val" style="color:#0F172A;">${selectedMember.name}</td>
@@ -1662,6 +1997,47 @@ export default function Members({
                   <td class="meta-val">${row4RightValue}</td>
                 </tr>
               </table>
+
+              <div style="border: 1px solid #0C2B57; border-radius: 8px; overflow: hidden; margin-bottom: 12px; background: #fff;">
+                <div style="background: #0C2B57; color: #fff; padding: 5px 10px; display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; font-weight: 700;">
+                  <span>মাসিক আমানত ও অগ্রিম/বকেয়া হিসাব (${depositDueStatus.currentMonthLabel} পর্যন্ত)</span>
+                  <span style="color: #F2C97D; font-size: 9.5px; font-weight: 600;">বেইজ: ডিসে. ২০২৪ + ৳৫০০/মাস · আদায় ${toBanglaNumber(depositDueStatus.coveragePercent)}%</span>
+                </div>
+                <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px;">
+                  <colgroup>
+                    <col style="width: 16%;" />
+                    <col style="width: 17%;" />
+                    <col style="width: 16.5%;" />
+                    <col style="width: 16.5%;" />
+                    <col style="width: 17%;" />
+                    <col style="width: 17%;" />
+                  </colgroup>
+                  <thead>
+                    <tr style="background: #EDF3FA; color: #0C2B57; border-bottom: 1px solid #D8E1EC;">
+                      <th style="padding: 5px 4px; border-right: 1px solid #D8E1EC; text-align: center;">২০২৪ ডিসে. বেইজ</th>
+                      <th style="padding: 5px 4px; border-right: 1px solid #D8E1EC; text-align: center;">চলমান (${toBanglaNumber(depositDueStatus.ongoingMonths)} × ৳৫০০)</th>
+                      <th style="padding: 5px 4px; border-right: 1px solid #D8E1EC; text-align: center;">মোট নির্ধারিত</th>
+                      <th style="padding: 5px 4px; border-right: 1px solid #D8E1EC; text-align: center;">মোট জমাকৃত</th>
+                      <th style="padding: 5px 4px; border-right: 1px solid #D8E1EC; text-align: center;">বকেয়া (মাস ও টাকা)</th>
+                      <th style="padding: 5px 4px; text-align: center;">অগ্রিম (মাস ও টাকা)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style="font-weight: 700; color: #0C2B57;">
+                      <td style="padding: 6px 4px; border-right: 1px solid #E5ECF4; text-align: center;">${formatBengaliCurrency(depositDueStatus.baseTarget)}</td>
+                      <td style="padding: 6px 4px; border-right: 1px solid #E5ECF4; text-align: center;">${formatBengaliCurrency(depositDueStatus.ongoingExpected)}</td>
+                      <td style="padding: 6px 4px; border-right: 1px solid #E5ECF4; text-align: center; font-weight: 800;">${formatBengaliCurrency(depositDueStatus.totalExpectedTillNow)}</td>
+                      <td style="padding: 6px 4px; border-right: 1px solid #E5ECF4; text-align: center; color: #065F46; font-weight: 800;">${formatBengaliCurrency(memberBalanceAll)}</td>
+                      <td style="padding: 6px 4px; border-right: 1px solid #E5ECF4; text-align: center; color: ${depositDueStatus.dueAmount > 0 ? '#B91C1C' : '#94A3B8'}; font-weight: 800;">
+                        ${depositDueStatus.dueAmount > 0 ? `${depositDueStatus.dueRemainder === 0 ? `${toBanglaNumber(depositDueStatus.dueWholeMonths)} মাস` : `${toBanglaNumber(depositDueStatus.dueMonthsEquivalent)} মাস`} · ${formatBengaliCurrency(depositDueStatus.dueAmount)}` : '০ মাস · –'}
+                      </td>
+                      <td style="padding: 6px 4px; text-align: center; color: ${depositDueStatus.advanceAmount > 0 ? '#047857' : '#94A3B8'}; font-weight: 800;">
+                        ${depositDueStatus.advanceAmount > 0 ? `${depositDueStatus.advanceRemainder === 0 ? `${toBanglaNumber(depositDueStatus.advanceWholeMonths)} মাস` : `${toBanglaNumber(depositDueStatus.advanceMonthsEquivalent)} মাস`} · ${formatBengaliCurrency(depositDueStatus.advanceAmount)}` : '–'}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
 
               <table class="ledger-table">
                 <thead>
@@ -2026,25 +2402,75 @@ export default function Members({
                   </div>
 
                   <div className="border border-[#D8E1EC] rounded-lg overflow-visible bg-white">
-                    <table className="passbook-info-grid w-full border-collapse text-xs">
+                    <div className="passbook-info-grid w-full text-xs">
+                      <div
+                        className="passbook-info-row passbook-info-row-first border-b border-[#E5ECF4]"
+                        style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                      >
+                        <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">সদস্যের নাম:</div>
+                        <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4]">{selectedMember.name}</div>
+                        <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">ঠিকানা:</div>
+                        <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold text-slate-900 font-sans">{selectedMember.address}</div>
+                      </div>
+                      <div
+                        className="passbook-info-row border-b border-[#E5ECF4]"
+                        style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                      >
+                        <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">সদস্য নম্বর:</div>
+                        <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold font-sans border-r border-[#E5ECF4]">{toBanglaNumber(selectedMember.id)}</div>
+                        <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">হিসাব নম্বর:</div>
+                        <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold font-sans">{getDigitalIdForMember(selectedMember)}</div>
+                      </div>
+                      <div
+                        className="passbook-info-row"
+                        style={{ display: 'grid', gridTemplateColumns: '18% 32% 19% 31%', width: '100%' }}
+                      >
+                        <div className="passbook-meta-cell passbook-meta-col-1 text-slate-500 font-medium border-r border-[#E5ECF4]">মোবাইল নম্বর:</div>
+                        <div className="passbook-meta-cell passbook-meta-col-2 passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4]">{toBanglaNumber(selectedMember.mobile)}</div>
+                        <div className="passbook-meta-cell passbook-meta-col-3 text-slate-500 font-medium border-r border-[#E5ECF4]">নিট সঞ্চয় স্থিতি:</div>
+                        <div className="passbook-meta-cell passbook-meta-col-4 passbook-meta-value font-bold font-sans">{formatBengaliCurrency(memberBalanceAll)}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-[#0C2B57] overflow-hidden bg-white">
+                    <div className="bg-[#0C2B57] text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+                      <span className="font-bold">মাসিক আমানত ও অগ্রিম/বকেয়া হিসাব ({depositDueStatus.currentMonthLabel} পর্যন্ত)</span>
+                      <span className="text-[#F2C97D] font-semibold text-[10px]">
+                        বেইজ: ডিসে. ২০২৪ + ৳৫০০/মাস · আদায় {toBanglaNumber(depositDueStatus.coveragePercent)}%
+                      </span>
+                    </div>
+                    <table className="passbook-due-table w-full border-collapse table-fixed text-[10px]">
+                      <colgroup>
+                        <col style={{ width: '16%' }} />
+                        <col style={{ width: '17%' }} />
+                        <col style={{ width: '16.5%' }} />
+                        <col style={{ width: '16.5%' }} />
+                        <col style={{ width: '17%' }} />
+                        <col style={{ width: '17%' }} />
+                      </colgroup>
+                      <thead>
+                        <tr className="bg-[#EDF3FA] text-[#0C2B57] font-bold border-b border-[#D8E1EC]">
+                          <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center">২০২৪ ডিসে. বেইজ</th>
+                          <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center">চলমান ({toBanglaNumber(depositDueStatus.ongoingMonths)} × ৳৫০০)</th>
+                          <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center">মোট নির্ধারিত</th>
+                          <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center">মোট জমাকৃত</th>
+                          <th className="py-1.5 px-1.5 border-r border-[#D8E1EC] text-center">বকেয়া (মাস ও টাকা)</th>
+                          <th className="py-1.5 px-1.5 text-center">অগ্রিম (মাস ও টাকা)</th>
+                        </tr>
+                      </thead>
                       <tbody>
-                        <tr className="passbook-info-row passbook-info-row-first border-b border-[#E5ECF4]">
-                          <td className="passbook-meta-cell text-slate-500 font-medium w-[18%] border-r border-[#E5ECF4] align-top">সদস্যের নাম:</td>
-                          <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[32%] border-r border-[#E5ECF4] align-top">{selectedMember.name}</td>
-                          <td className="passbook-meta-cell text-slate-500 font-medium w-[18%] border-r border-[#E5ECF4] align-top">ঠিকানা:</td>
-                          <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[32%] align-top">{selectedMember.address}</td>
-                        </tr>
-                        <tr className="passbook-info-row border-b border-[#E5ECF4]">
-                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">সদস্য নম্বর:</td>
-                          <td className="passbook-meta-cell passbook-meta-value font-bold font-sans border-r border-[#E5ECF4] align-top">{toBanglaNumber(selectedMember.id)}</td>
-                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">হিসাব নম্বর:</td>
-                          <td className="passbook-meta-cell passbook-meta-value font-bold font-sans align-top">{getDigitalIdForMember(selectedMember)}</td>
-                        </tr>
-                        <tr className="passbook-info-row">
-                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">মোবাইল নম্বর:</td>
-                          <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4] align-top">{toBanglaNumber(selectedMember.mobile)}</td>
-                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">নিট সঞ্চয় স্থিতি:</td>
-                          <td className="passbook-meta-cell passbook-meta-value font-bold font-sans align-top">{formatBengaliCurrency(memberBalanceAll)}</td>
+                        <tr className="bg-white font-sans font-bold text-[#0C2B57]">
+                          <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums">{formatBengaliCurrency(depositDueStatus.baseTarget)}</td>
+                          <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums">{formatBengaliCurrency(depositDueStatus.ongoingExpected)}</td>
+                          <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums font-extrabold">{formatBengaliCurrency(depositDueStatus.totalExpectedTillNow)}</td>
+                          <td className="py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums text-emerald-800 font-extrabold">{formatBengaliCurrency(memberBalanceAll)}</td>
+                          <td className={`py-1.5 px-1.5 border-r border-[#E5ECF4] text-center tabular-nums font-extrabold ${depositDueStatus.dueAmount > 0 ? 'text-red-700' : 'text-slate-400'}`}>
+                            {depositDueStatus.dueAmount > 0 ? `${depositDueStatus.dueRemainder === 0 ? `${toBanglaNumber(depositDueStatus.dueWholeMonths)} মাস` : `${toBanglaNumber(depositDueStatus.dueMonthsEquivalent)} মাস`} · ${formatBengaliCurrency(depositDueStatus.dueAmount)}` : '০ মাস · –'}
+                          </td>
+                          <td className={`py-1.5 px-1.5 text-center tabular-nums font-extrabold ${depositDueStatus.advanceAmount > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                            {depositDueStatus.advanceAmount > 0 ? `${depositDueStatus.advanceRemainder === 0 ? `${toBanglaNumber(depositDueStatus.advanceWholeMonths)} মাস` : `${toBanglaNumber(depositDueStatus.advanceMonthsEquivalent)} মাস`} · ${formatBengaliCurrency(depositDueStatus.advanceAmount)}` : '–'}
+                          </td>
                         </tr>
                       </tbody>
                     </table>
@@ -2473,6 +2899,7 @@ export default function Members({
                       const depSum = memberDeps.filter(d => d.type === 'deposit').reduce((s, i) => s + i.amount, 0);
                       const retSum = memberDeps.filter(d => d.type === 'return').reduce((s, i) => s + i.amount, 0);
                       const bal = depSum - retSum;
+                      const mStatus = calculateMemberDepositDueStatus(bal);
 
                       return (
                         <div
@@ -2521,11 +2948,23 @@ export default function Members({
                             </div>
                           </div>
 
-                          <div className="text-right pl-2 select-none border-l border-slate-200/30 shrink-0 min-w-[70px]">
+                          <div className="text-right pl-2 select-none border-l border-slate-200/30 shrink-0 min-w-[82px]">
                             <span className={`text-[11px] font-black font-sans block leading-none tabular-nums ${isSelected ? 'text-[#D8A24A]' : 'text-[#0F213E]'}`}>
                               {formatBengaliCurrency(bal)}
                             </span>
-                            <span className={`text-[9px] mt-0.5 block leading-none ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>সঞ্চয় স্থিতি</span>
+                            <span
+                              className={`text-[9px] font-bold mt-1 block leading-none tabular-nums ${
+                                mStatus.dueAmount > 0
+                                  ? isSelected
+                                    ? 'text-red-300'
+                                    : 'text-red-600'
+                                  : isSelected
+                                  ? 'text-emerald-300'
+                                  : 'text-emerald-700'
+                              }`}
+                            >
+                              {mStatus.monthStatusBadge}
+                            </span>
                           </div>
                         </div>
                       );
@@ -2568,6 +3007,76 @@ export default function Members({
                         <Notebook className="h-3.5 w-3.5 text-[#D8A24A]" />
                         <span>সম্পূর্ণ পাসবই খুলুন ↗</span>
                       </button>
+                    </div>
+                  </div>
+
+                  {/* Compact Dec 2024 Baseline & Ongoing Monthly Advance/Due Strip */}
+                  <div
+                    className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      depositDueStatus.dueAmount > 0
+                        ? 'border-red-200 bg-red-50/70 text-red-800'
+                        : 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                    }`}
+                  >
+                    <span className="font-bold">
+                      মাসিক আমানত স্ট্যাটাস (ডিসে. ২০২৪ বেইজ ৳৬০,৫০০ + ৳৫০০/মাস):
+                    </span>
+                    <span className="font-black font-sans tabular-nums">
+                      {depositDueStatus.monthStatusBadge}{' '}
+                      {depositDueStatus.dueAmount > 0
+                        ? `(${formatBengaliCurrency(depositDueStatus.dueAmount)})`
+                        : depositDueStatus.advanceAmount > 0
+                        ? `(${formatBengaliCurrency(depositDueStatus.advanceAmount)})`
+                        : ''}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="rounded-xl border border-slate-200 bg-[#F7F5EE]/70 px-3 py-2">
+                      <span className="text-[10px] font-bold text-slate-500 block">২০২৪ ডিসে. বেইজ</span>
+                      <span className="text-xs font-black text-[#0F213E] font-sans tabular-nums">
+                        {formatBengaliCurrency(depositDueStatus.baseTarget)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-[#F7F5EE]/70 px-3 py-2">
+                      <span className="text-[10px] font-bold text-slate-500 block">
+                        চলমান ({toBanglaNumber(depositDueStatus.ongoingMonths)} মাস × ৳৫০০)
+                      </span>
+                      <span className="text-xs font-black text-[#0F213E] font-sans tabular-nums">
+                        {formatBengaliCurrency(depositDueStatus.ongoingExpected)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#C6933A]/40 bg-[#FDF8EC] px-3 py-2">
+                      <span className="text-[10px] font-bold text-[#8C6219] block">এ পর্যন্ত নির্ধারিত</span>
+                      <span className="text-xs font-black text-[#9A6E1C] font-sans tabular-nums">
+                        {formatBengaliCurrency(depositDueStatus.totalExpectedTillNow)}
+                      </span>
+                    </div>
+                    <div
+                      className={`rounded-xl border px-3 py-2 ${
+                        depositDueStatus.dueAmount > 0
+                          ? 'border-red-200 bg-red-50/80'
+                          : 'border-emerald-200 bg-emerald-50/80'
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] font-bold block ${
+                          depositDueStatus.dueAmount > 0 ? 'text-red-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {depositDueStatus.dueAmount > 0
+                          ? 'মাস বকেয়া'
+                          : depositDueStatus.advanceAmount > 0
+                          ? 'মাস অগ্রিম'
+                          : 'আমানত স্থিতি'}
+                      </span>
+                      <span
+                        className={`text-xs font-black font-sans tabular-nums ${
+                          depositDueStatus.dueAmount > 0 ? 'text-red-700' : 'text-emerald-800'
+                        }`}
+                      >
+                        {depositDueStatus.monthStatusBadge}
+                      </span>
                     </div>
                   </div>
 

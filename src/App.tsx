@@ -33,7 +33,8 @@ import {
   Save,
   LogOut,
   Home,
-  Plus
+  Plus,
+  ArrowLeft
 } from 'lucide-react';
 import { 
   Member, 
@@ -290,8 +291,9 @@ export default function App() {
     return 'bn';
   });
 
-  // Global Navigation panel active tab
+  // Global Navigation panel active tab & history stack for Back button
   const [activeTab, _setActiveTab] = useState<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'data_manager' | 'settings'>('dashboard');
+  const [tabHistory, setTabHistory] = useState<Array<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'data_manager' | 'settings'>>([]);
   const [reportsCategoryTab, setReportsCategoryTab] = useState<'easy_report' | 'statement' | 'comparison' | 'members_summary' | 'dual_period_savings'>('easy_report');
 
   const handleNavigateToReports = (subtab: 'easy_report' | 'statement' | 'comparison' | 'members_summary' | 'dual_period_savings') => {
@@ -302,11 +304,31 @@ export default function App() {
   const setActiveTab = React.useCallback((value: React.SetStateAction<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'data_manager' | 'settings'>) => {
     _setActiveTab((prev) => {
       const next = typeof value === 'function' ? (value as Function)(prev) : value;
-      if (prev !== next && typeof window !== 'undefined' && window.history) {
-        window.history.pushState({ activeTab: next }, '');
+      if (prev !== next) {
+        setTabHistory((hist) => (next === 'dashboard' ? [] : [...hist.slice(-14), prev]));
+        if (typeof window !== 'undefined' && window.history) {
+          window.history.pushState({ activeTab: next }, '');
+        }
       }
       return next;
     });
+  }, []);
+
+  const handleExitToPreviousTab = React.useCallback(() => {
+    setIsMobileMenuOpen(false);
+    if (tabHistory.length > 0) {
+      const prevTab = tabHistory[tabHistory.length - 1];
+      setTabHistory((hist) => hist.slice(0, -1));
+      _setActiveTab(prevTab);
+    } else {
+      _setActiveTab('dashboard');
+    }
+  }, [tabHistory]);
+
+  const handleExitToHome = React.useCallback(() => {
+    setIsMobileMenuOpen(false);
+    setTabHistory([]);
+    _setActiveTab('dashboard');
   }, []);
 
   useEffect(() => {
@@ -1509,6 +1531,30 @@ export default function App() {
               {isMobileMenuOpen ? <X className="h-4 w-4 text-[#D8A24A]" /> : <Menu className="h-4 w-4 text-[#D8A24A]" />}
               <span>{language === 'en' ? 'Menu' : 'মেনু'}</span>
             </button>
+
+            {/* Quick Back & Home Exit Icons in Sticky Header (Desktop / Tablet) */}
+            {activeTab !== 'dashboard' && (
+              <div className="hidden sm:flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExitToPreviousTab}
+                  className="w-8 h-8 rounded-lg bg-[#162C4E] hover:bg-[#1E3963] border border-[#2B4670] text-slate-100 flex items-center justify-center transition cursor-pointer"
+                  title={language === 'en' ? 'Back' : 'পিছনে / বের হন'}
+                  aria-label={language === 'en' ? 'Back' : 'পিছনে / বের হন'}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-[#D8A24A]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExitToHome}
+                  className="w-8 h-8 rounded-lg bg-[#162C4E] hover:bg-[#C6933A] border border-[#2B4670] hover:border-[#C6933A] text-slate-100 hover:text-[#0F213E] flex items-center justify-center transition cursor-pointer"
+                  title={language === 'en' ? 'Home' : 'হোম ড্যাশবোর্ড'}
+                  aria-label={language === 'en' ? 'Home' : 'হোম ড্যাশবোর্ড'}
+                >
+                  <Home className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             
             {/* Logo Brand Title */}
             <button 
@@ -1816,6 +1862,35 @@ export default function App() {
               </button>
             )}
           </div>
+          {/* Compact Sub-Menu Exit Strip (Small Back & Home Icon Buttons on Every Menu) */}
+          {activeTab !== 'dashboard' && (
+            <div className="print-hide mb-3.5 flex items-center justify-between gap-2 bg-white border border-[#E2E7F0] rounded-xl px-2.5 py-1.5 shadow-2xs">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExitToPreviousTab}
+                  className="h-7 px-2.5 rounded-lg bg-[#F7F5EE] hover:bg-[#EFECE1] border border-[#CBD5E1] text-[#0F213E] text-[11px] font-bold flex items-center gap-1 transition cursor-pointer active:scale-95"
+                  title={language === 'en' ? 'Back' : 'বের হন / পিছনে যান'}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-[#C6933A]" />
+                  <span>{language === 'en' ? 'Back' : 'ফিরুন'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExitToHome}
+                  className="h-7 px-2.5 rounded-lg bg-[#0F213E] hover:bg-[#183259] text-white text-[11px] font-bold flex items-center gap-1 transition cursor-pointer active:scale-95"
+                  title={language === 'en' ? 'Home' : 'হোমে যান'}
+                >
+                  <Home className="h-3.5 w-3.5 text-[#D8A24A]" />
+                  <span>{language === 'en' ? 'Home' : 'হোম'}</span>
+                </button>
+              </div>
+              <span className="text-[11px] font-extrabold text-[#0F213E] truncate px-1">
+                {menuItems.find((m) => m.id === activeTab)?.label || ''}
+              </span>
+            </div>
+          )}
+
           {/* Dynamic Tab switching */}
           {activeTab === 'dashboard' && (
             <Dashboard 

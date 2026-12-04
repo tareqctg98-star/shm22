@@ -76,23 +76,51 @@ body {
   scrollbar-width: none;
 }
 
-/* Passbook Member Info Grid — prevent Bengali vowel/matra vertical clipping on screen, html2canvas & print */
-.passbook-info-grid,
-.passbook-info-row,
+/* Passbook Member Info Grid — fixed CSS Grid tracks prevent column collapse & Bengali vowel/matra vertical clipping on screen, html2canvas & print */
+.passbook-info-grid {
+  display: block !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  overflow: visible !important;
+  height: auto !important;
+}
+
+.passbook-info-row {
+  display: grid !important;
+  grid-template-columns: 18% 32% 19% 31% !important;
+  align-items: stretch !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  overflow: visible !important;
+  height: auto !important;
+  line-height: 1.6 !important;
+}
+
+.passbook-meta-col-1,
+.passbook-meta-col-2,
+.passbook-meta-col-3,
+.passbook-meta-col-4 {
+  width: auto !important;
+  max-width: none !important;
+  min-width: 0 !important;
+}
+
 .passbook-meta-cell,
 .passbook-meta-value {
+  box-sizing: border-box !important;
+  min-width: 0 !important;
   overflow: visible !important;
   height: auto !important;
   line-height: 1.6 !important;
   white-space: normal !important;
-  word-break: break-word !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
   text-overflow: clip !important;
 }
 
 .passbook-meta-cell {
   min-height: 32px;
   padding: 6px 8px;
-  vertical-align: middle;
 }
 
 .passbook-info-row-first .passbook-meta-cell {
@@ -151,6 +179,7 @@ body {
   .a4-stage-scroll,
   .a4-stage-outer,
   .a4-scale-wrapper {
+    display: block !important;
     width: 100% !important;
     max-width: 100% !important;
     height: auto !important;
@@ -205,16 +234,33 @@ body {
   }
 
   #member-passbook-sheet .passbook-info-grid {
+    display: block !important;
+    width: 100% !important;
     border: 1px solid #D8E1EC !important;
     border-radius: 10px !important;
     overflow: visible !important;
     height: auto !important;
+    box-sizing: border-box !important;
   }
 
   #member-passbook-sheet .passbook-info-row {
+    display: grid !important;
+    grid-template-columns: 18% 32% 19% 31% !important;
+    align-items: stretch !important;
+    width: 100% !important;
     overflow: visible !important;
     height: auto !important;
     line-height: 1.6 !important;
+    box-sizing: border-box !important;
+  }
+
+  #member-passbook-sheet .passbook-meta-col-1,
+  #member-passbook-sheet .passbook-meta-col-2,
+  #member-passbook-sheet .passbook-meta-col-3,
+  #member-passbook-sheet .passbook-meta-col-4 {
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0 !important;
   }
 
   #member-passbook-sheet .passbook-meta-cell {
@@ -223,6 +269,10 @@ body {
     line-height: 1.6 !important;
     padding: 6px 8px !important;
     overflow: visible !important;
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+    box-sizing: border-box !important;
   }
 
   #member-passbook-sheet .passbook-info-row-first .passbook-meta-cell {
@@ -236,17 +286,18 @@ body {
     overflow: visible !important;
     white-space: normal !important;
     text-overflow: clip !important;
-    word-break: break-word !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
   }
 
-  #member-passbook-sheet thead tr,
-  #member-passbook-sheet tfoot tr {
+  #member-passbook-sheet table:not(.passbook-due-table) thead tr,
+  #member-passbook-sheet table:not(.passbook-due-table) tfoot tr {
     background-color: #0C2B57 !important;
     color: #ffffff !important;
   }
 
-  #member-passbook-sheet thead th,
-  #member-passbook-sheet tfoot td {
+  #member-passbook-sheet table:not(.passbook-due-table) thead th,
+  #member-passbook-sheet table:not(.passbook-due-table) tfoot td {
     background-color: #0C2B57 !important;
     color: #ffffff !important;
     border-color: rgba(255, 255, 255, 0.2) !important;
@@ -254,7 +305,20 @@ body {
     padding: 6px 8px !important;
   }
 
-  #member-passbook-sheet tbody td {
+  #member-passbook-sheet .passbook-due-table thead th {
+    background-color: #EDF3FA !important;
+    color: #0C2B57 !important;
+    border-color: #D8E1EC !important;
+    line-height: 1.45 !important;
+    padding: 5px 4px !important;
+  }
+
+  #member-passbook-sheet .passbook-due-table tbody td {
+    line-height: 1.5 !important;
+    padding: 5.5px 4px !important;
+  }
+
+  #member-passbook-sheet table:not(.passbook-due-table) tbody td {
     line-height: 1.5 !important;
     padding: 6px 8px !important;
     color: #0C2B57 !important;

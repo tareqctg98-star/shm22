@@ -664,6 +664,9 @@ export async function downloadElementAsImage(
             ancestor.style.height = 'auto';
             ancestor.style.maxWidth = 'none';
             ancestor.style.overflow = 'visible';
+            if (ancestor.classList.contains('a4-stage-scroll')) {
+              ancestor.style.display = 'block';
+            }
             ancestor = ancestor.parentElement;
           }
 
@@ -674,6 +677,16 @@ export async function downloadElementAsImage(
           clonedElement.style.overflow = 'visible';
           clonedElement.style.height = 'auto';
           clonedElement.style.boxSizing = 'border-box';
+
+          // Force internal horizontal scroll wrappers visible BEFORE grid/cell styles (never touch passbook info cells or table cells)
+          const scrollContainers = clonedElement.querySelectorAll('.overflow-x-auto');
+          scrollContainers.forEach((container: any) => {
+            if (!container.closest('.passbook-info-grid')) {
+              container.style.overflow = 'visible';
+              container.style.width = '100%';
+              container.style.maxWidth = 'none';
+            }
+          });
 
           // Convert any <input>, <textarea>, or <select> inside the cloned target to plain <div> elements so values never clip
           const formControls = clonedElement.querySelectorAll('input, textarea, select');
@@ -695,7 +708,7 @@ export async function downloadElementAsImage(
             replacement.style.padding = '6px 8px';
             replacement.style.overflow = 'visible';
             replacement.style.whiteSpace = 'normal';
-            replacement.style.wordBreak = 'break-word';
+            replacement.style.wordBreak = 'normal';
             inputEl.parentNode?.replaceChild(replacement, inputEl);
           });
 
@@ -705,28 +718,43 @@ export async function downloadElementAsImage(
             node.classList.remove('truncate');
           });
 
-          // Remove fixed height / overflow clipping from passbook info grids, rows, cells, and values
+          // Enforce rock-solid CSS Grid layout & fixed column proportions without mid-word Bengali splitting
           const infoGrids = clonedElement.querySelectorAll('.passbook-info-grid');
           infoGrids.forEach((grid: any) => {
+            grid.style.setProperty('display', 'block', 'important');
+            grid.style.setProperty('width', '100%', 'important');
             grid.style.setProperty('height', 'auto', 'important');
             grid.style.setProperty('overflow', 'visible', 'important');
             grid.style.setProperty('line-height', '1.6', 'important');
+            grid.style.setProperty('box-sizing', 'border-box', 'important');
           });
 
           const infoRows = clonedElement.querySelectorAll('.passbook-info-row');
           infoRows.forEach((row: any) => {
+            row.style.setProperty('display', 'grid', 'important');
+            row.style.setProperty('grid-template-columns', '18% 32% 19% 31%', 'important');
+            row.style.setProperty('align-items', 'stretch', 'important');
+            row.style.setProperty('width', '100%', 'important');
             row.style.setProperty('height', 'auto', 'important');
             row.style.setProperty('overflow', 'visible', 'important');
             row.style.setProperty('line-height', '1.6', 'important');
+            row.style.setProperty('box-sizing', 'border-box', 'important');
           });
 
           const metaCells = clonedElement.querySelectorAll('.passbook-meta-cell');
           metaCells.forEach((cell: any) => {
+            cell.style.setProperty('width', 'auto', 'important');
+            cell.style.setProperty('max-width', 'none', 'important');
+            cell.style.setProperty('min-width', '0', 'important');
             cell.style.setProperty('height', 'auto', 'important');
             cell.style.setProperty('min-height', '32px', 'important');
             cell.style.setProperty('line-height', '1.6', 'important');
             cell.style.setProperty('padding', '6px 8px', 'important');
             cell.style.setProperty('overflow', 'visible', 'important');
+            cell.style.setProperty('white-space', 'normal', 'important');
+            cell.style.setProperty('word-break', 'normal', 'important');
+            cell.style.setProperty('overflow-wrap', 'normal', 'important');
+            cell.style.setProperty('box-sizing', 'border-box', 'important');
           });
 
           const firstRowCells = clonedElement.querySelectorAll('.passbook-info-row-first .passbook-meta-cell');
@@ -742,15 +770,8 @@ export async function downloadElementAsImage(
             valEl.style.setProperty('overflow', 'visible', 'important');
             valEl.style.setProperty('white-space', 'normal', 'important');
             valEl.style.setProperty('text-overflow', 'clip', 'important');
-            valEl.style.setProperty('word-break', 'break-word', 'important');
-          });
-
-          // Force all internal scrollable containers to be fully visible (no scrollbar cropping)
-          const scrollContainers = clonedElement.querySelectorAll('.overflow-x-auto, [style*="overflow"]');
-          scrollContainers.forEach((container: any) => {
-            container.style.overflow = 'visible';
-            container.style.width = '100%';
-            container.style.maxWidth = 'none';
+            valEl.style.setProperty('word-break', 'normal', 'important');
+            valEl.style.setProperty('overflow-wrap', 'normal', 'important');
           });
 
           // Prevent tables from wrapping internally
@@ -763,7 +784,7 @@ export async function downloadElementAsImage(
         }
 
         // Make sure body container inside clone is wide enough to avoid wrapping
-        clonedDoc.body.style.width = `${targetWidth}px`;
+        clonedDoc.body.style.width = `${Math.max(targetWidth + 160, 1000)}px`;
         clonedDoc.body.style.maxWidth = 'none';
         clonedDoc.body.style.overflow = 'visible';
 
