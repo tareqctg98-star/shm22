@@ -13,14 +13,15 @@ import {
   Printer,
   Image
 } from 'lucide-react';
-import { BankTransaction, IncomeTransaction, BANK_NAMES, PeriodType } from '../types';
-import { formatBengaliCurrency, calculateBankSpecificBalances, toBanglaNumber, downloadElementAsImage, isUnlinkedBankProfitIncome } from '../utils';
+import { BankTransaction, IncomeTransaction, BANK_NAMES, PeriodType, PeriodLabelsConfig } from '../types';
+import { formatBengaliCurrency, calculateBankSpecificBalances, toBanglaNumber, downloadElementAsImage, isUnlinkedBankProfitIncome, getPeriodLabels } from '../utils';
 
 interface BankProps {
   bankTransactions: BankTransaction[];
   incomes?: IncomeTransaction[];
   onAddBankTransaction: (tx: Omit<BankTransaction, 'id'>) => Promise<void> | void;
   selectedPeriod: 'all' | PeriodType;
+  periodLabels?: PeriodLabelsConfig;
   userRole?: 'admin' | 'member' | null;
 }
 
@@ -36,8 +37,10 @@ export default function Bank({
   incomes = [],
   onAddBankTransaction,
   selectedPeriod,
+  periodLabels,
   userRole
 }: BankProps) {
+  const activePeriodLabels = periodLabels || getPeriodLabels();
   const isAdmin = userRole ? userRole === 'admin' : localStorage.getItem('sh_user_role') === 'admin';
 
   const [logoUrl, setLogoUrl] = useState<string>("/icon.svg");
@@ -53,7 +56,7 @@ export default function Bank({
 
   const renderReportHeader = (title: string, subtitle?: string) => {
     return (
-      <div className="border-b-2 border-emerald-800 pb-5 mb-6 flex flex-col items-center text-center">
+      <div className="border-b-2 border-[#0F213E] pb-5 mb-6 flex flex-col items-center text-center">
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-3 w-full">
           {logoUrl && (
             <img
@@ -64,17 +67,17 @@ export default function Bank({
             />
           )}
           <div className="text-center sm:text-left">
-            <h2 className="text-xl md:text-2xl font-black text-emerald-950 leading-tight font-sans">
+            <h2 className="text-lg sm:text-xl md:text-2xl font-black text-[#0F213E] leading-tight font-sans">
               অধ্যক্ষ ছৈয়দ শামশুল হুদা(রাঃ) স্মৃতি সংসদ
             </h2>
-            <p className="text-xs text-stone-550 font-bold font-sans mt-0.5">
-              সোনারগাঁও, ধামাইর হাট, রাঙ্গuনিয়া, চট্টগ্রাম।
+            <p className="text-xs text-slate-600 font-bold font-sans mt-0.5">
+              সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।
             </p>
           </div>
         </div>
-        <div className="w-full flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-dashed border-stone-300 pt-3 mt-1 text-[11px] text-stone-550 font-sans font-bold px-2 gap-2">
+        <div className="w-full flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-dashed border-stone-300 pt-3 mt-1 text-[11px] text-slate-600 font-sans font-bold px-2 gap-2">
           <span className="text-stone-700">
-            বিবরণী: <strong className="text-emerald-900 font-extrabold">{title}</strong>
+            বিবরণী: <strong className="text-[#0F213E] font-extrabold">{title}</strong>
             {subtitle && <span className="text-stone-500 font-medium ml-1">({subtitle})</span>}
           </span>
           <span className="text-stone-700">
@@ -226,7 +229,7 @@ export default function Bank({
               initial={{ scale: 0.9, opacity: 0, y: 15 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 15 }}
-              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center border border-emerald-150 flex flex-col items-center space-y-4"
+              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center border border-[#E2E7F0] flex flex-col items-center space-y-4"
             >
               <div className="h-16 w-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center animate-bounce shadow-sm">
                 <CheckCircle2 className="h-10 w-10 text-emerald-600" />
@@ -242,7 +245,7 @@ export default function Bank({
               <button
                 type="button"
                 onClick={() => setNotification(null)}
-                className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer font-sans"
+                className="w-full py-2.5 bg-[#0F213E] hover:bg-[#183259] text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer font-sans"
               >
                 ঠিক আছে (OK)
               </button>
@@ -253,25 +256,25 @@ export default function Bank({
 
       {/* Top Bank KPI Summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
-        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-emerald-600">
-          <span className="text-xs text-slate-500 block">চলতি ব্যাংক তহবিল জমা (+)</span>
-          <span className="text-xl font-bold text-emerald-700 block mt-2 font-mono">{formatBengaliCurrency(totalDeposited)}</span>
-          <span className="text-[10px] text-gray-500 mt-1 block">নির্ধারিত মেয়াদে মোট ক্যাশ থেকে ব্যাংক ডিপোজিট।</span>
+        <div className="bg-white rounded-xl shadow-xs p-5 border-l-4 border-[#0F213E] border-y border-r border-[#E5E0D3]">
+          <span className="text-xs text-slate-500 block font-semibold">চলতি ব্যাংক তহবিল জমা (+)</span>
+          <span className="text-xl font-bold text-[#0F213E] block mt-2 font-mono tabular-nums">{formatBengaliCurrency(totalDeposited)}</span>
+          <span className="text-[10px] text-slate-500 mt-1 block">নির্ধারিত মেয়াদে মোট ক্যাশ থেকে ব্যাংক ডিপোজিট।</span>
         </div>
-        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-amber-500">
-          <span className="text-xs text-slate-500 block">ব্যাংক প্রদত্ত লভ্যাংশ (+)</span>
-          <span className="text-xl font-bold text-amber-700 block mt-2 font-mono">{formatBengaliCurrency(totalProfit)}</span>
-          <span className="text-[10px] text-gray-500 mt-1 block">ব্যাংক থেকে প্রাপ্ত মুনাফা (আয় খতিয়ানে যুক্ত)।</span>
+        <div className="bg-white rounded-xl shadow-xs p-5 border-l-4 border-[#C6933A] border-y border-r border-[#E5E0D3]">
+          <span className="text-xs text-slate-500 block font-semibold">ব্যাংক প্রদত্ত লভ্যাংশ (+)</span>
+          <span className="text-xl font-bold text-[#966A21] block mt-2 font-mono tabular-nums">{formatBengaliCurrency(totalProfit)}</span>
+          <span className="text-[10px] text-slate-500 mt-1 block">ব্যাংক থেকে প্রাপ্ত মুনাফা (আয় খতিয়ানে যুক্ত)।</span>
         </div>
-        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-red-500">
-          <span className="text-xs text-slate-500 block">চলতি ব্যাংক তহবিল উত্তোলন (-)</span>
-          <span className="text-xl font-bold text-red-600 block mt-2 font-mono">{formatBengaliCurrency(totalWithdrawn)}</span>
-          <span className="text-[10px] text-gray-500 mt-1 block">নির্ধারিত মেয়াদে মোট ব্যাংক থেকে ক্যাশ উইথড্র।</span>
+        <div className="bg-white rounded-xl shadow-xs p-5 border-l-4 border-red-500 border-y border-r border-[#E5E0D3]">
+          <span className="text-xs text-slate-500 block font-semibold">চলতি ব্যাংক তহবিল উত্তোলন (-)</span>
+          <span className="text-xl font-bold text-red-600 block mt-2 font-mono tabular-nums">{formatBengaliCurrency(totalWithdrawn)}</span>
+          <span className="text-[10px] text-slate-500 mt-1 block">নির্ধারিত মেয়াদে মোট ব্যাংক থেকে ক্যাশ উইথড্র।</span>
         </div>
-        <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-xl shadow p-5 border-l-4 border-emerald-800">
-          <span className="text-xs text-emerald-900 font-bold block">ব্যাংক নিট ব্যালেন্স</span>
-          <span className="text-xl font-extrabold text-emerald-950 block mt-2 font-mono">{formatBengaliCurrency(netPeriodBankBalance)}</span>
-          <span className="text-[10px] text-emerald-850 mt-1 block">জমা + ব্যাংক লভ্যাংশ - উত্তোলন।</span>
+        <div className="bg-[#0F213E] text-white rounded-xl shadow-sm p-5 border border-[#1E355A]">
+          <span className="text-xs text-[#D8A24A] font-bold block">ব্যাংক নিট ব্যালেন্স</span>
+          <span className="text-xl font-extrabold text-white block mt-2 font-mono tabular-nums">{formatBengaliCurrency(netPeriodBankBalance)}</span>
+          <span className="text-[10px] text-slate-300 mt-1 block">জমা + ব্যাংক লভ্যাংশ - উত্তোলন।</span>
         </div>
       </div>
 
@@ -279,9 +282,9 @@ export default function Bank({
         
         {/* Left Section: Bank Postings Form (5 rows/cols on desktop) */}
         {isAdmin && (
-          <div className="lg:col-span-5 bg-white rounded-xl shadow border border-emerald-100 p-5 self-start print:hidden">
-          <h3 className="text-md md:text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <Landmark className="h-5 w-5 text-emerald-700" />
+          <div className="lg:col-span-5 bg-white rounded-2xl shadow-xs border border-[#E5E0D3] p-4 sm:p-5 self-start print:hidden">
+          <h3 className="text-base md:text-lg font-bold text-[#0F213E] mb-4 flex items-center gap-2">
+            <Landmark className="h-5 w-5 text-[#C6933A]" />
             ব্যাংক জমা, উত্তোলন ও লভ্যাংশ পোস্টিং
           </h3>
 
@@ -334,16 +337,16 @@ export default function Bank({
 
             {/* Bank dropdown selection */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-gray-750 block">ব্যাংকের নাম *</label>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+              <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                <label className="text-xs font-semibold text-slate-700 block">ব্যাংকের নাম *</label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-[#0F213E] font-mono">
                   বর্তমান ব্যালেন্স: {formatBengaliCurrency(selectedBankBalance)}
                 </span>
               </div>
               <select
                 value={bankName}
                 onChange={(e) => setBankName(e.target.value)}
-                className="w-full text-xs px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50 font-bold"
+                className="w-full text-xs px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#C6933A] bg-slate-50 font-bold text-[#0F213E]"
               >
                 {BANK_NAMES.map((name, idx) => (
                   <option key={idx} value={name}>{name}</option>
@@ -351,7 +354,7 @@ export default function Bank({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Amount */}
               <div>
                 <label className="text-xs font-semibold text-gray-700 block mb-1">টাকার পরিমাণ *</label>
@@ -362,7 +365,7 @@ export default function Bank({
                   placeholder="উদাঃ ৫০০০০"
                   value={amount}
                   onChange={(e) => setAmount(cleanAndConvertDigits(e.target.value))}
-                  className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                  className="w-full text-xs font-sans px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#C6933A] bg-white"
                 />
               </div>
 
@@ -374,7 +377,7 @@ export default function Bank({
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50"
+                  className="w-full text-xs font-sans px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#C6933A] bg-slate-50"
                 />
               </div>
             </div>
@@ -392,8 +395,8 @@ export default function Bank({
                       : 'bg-stone-50 text-stone-600 border-stone-200'
                   }`}
                 >
-                  <span className="text-[10px] leading-tight">১২ মার্চ থেকে</span>
-                  <span className="text-[8px] opacity-80 leading-tight">নতুন হিসাব</span>
+                  <span className="text-[10px] leading-tight">{activePeriodLabels.sinceShort}</span>
+                  <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.sinceDesc}</span>
                 </button>
                 <button
                   type="button"
@@ -404,8 +407,8 @@ export default function Bank({
                       : 'bg-stone-50 text-stone-600 border-stone-200'
                   }`}
                 >
-                  <span className="text-[10px] leading-tight">পুরাতন হিসাব</span>
-                  <span className="text-[8px] opacity-80 leading-tight">১২ মার্চের পূর্বের</span>
+                  <span className="text-[10px] leading-tight">{activePeriodLabels.priorShort}</span>
+                  <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.priorDesc}</span>
                 </button>
               </div>
             </div>
@@ -425,7 +428,7 @@ export default function Bank({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 border-b-2 border-emerald-950 text-xs font-bold text-white shadow-md flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3 rounded-xl bg-[#0F213E] hover:bg-[#183259] disabled:opacity-60 border-b-2 border-[#C6933A] text-xs font-bold text-white shadow-md flex items-center justify-center gap-2 cursor-pointer"
             >
               {isSubmitting ? 'সংরক্ষণ হচ্ছে...' : txType === 'profit' ? 'ব্যাংক লভ্যাংশ সাবমিট করুন' : 'ব্যাংক লেনদেন সাবমিট করুন'}
             </button>
@@ -437,36 +440,36 @@ export default function Bank({
         <div className={`${isAdmin ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-6 print:col-span-12 print:w-full`}>
           
           {/* Table history logs filtered */}
-          <div id="bank-report-container" className="bg-white rounded-xl shadow border border-emerald-100 p-5 print:shadow-none print:border-none print:p-0">
+          <div id="bank-report-container" className="bg-white rounded-2xl shadow-xs border border-[#E5E0D3] p-4 sm:p-5 print:shadow-none print:border-none print:p-0">
             
             {renderReportHeader(
               "ব্যাংক হিসাব বিবরণী খতিয়ান (ব্যাংকিং রেকর্ড বুক)",
-              `মেয়াদকাল বিভাগ: ${selectedPeriod === 'all' ? 'সকল সময়কাল' : selectedPeriod === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন হিসেব খাতা'}`
+              `মেয়াদকাল বিভাগ: ${selectedPeriod === 'all' ? activePeriodLabels.allTitle : selectedPeriod === 'since_12_march' ? activePeriodLabels.sinceTitle : activePeriodLabels.priorTitle}`
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6 print-hide">
-              <span className="flex items-center gap-1.5 text-sm font-bold text-gray-955">
-                <History className="h-4.5 w-4.5 text-emerald-600" />
+              <span className="flex items-center gap-1.5 text-sm font-bold text-[#0F213E]">
+                <History className="h-4.5 w-4.5 text-[#C6933A]" />
                 <span>ব্যাংকিং লেনদেনের বিবরণী বহী</span>
                 <span className="text-[10px] bg-slate-100 py-0.5 px-2.5 rounded-full font-sans font-semibold text-slate-600">
                   মোট ট্রানজেকশন: {toBanglaNumber(displayBankRows.length)} টি
                 </span>
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="py-1.5 px-2.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
+                  className="py-2 px-3 rounded-lg bg-[#0F213E] hover:bg-[#183259] text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
                 >
-                  <Printer className="h-3 w-3" />
+                  <Printer className="h-3.5 w-3.5" />
                   <span>প্রিন্ট করুন</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => downloadElementAsImage("bank-report-container", "ব্যাংক_হিসাব_খতিয়ান_রিপোর্ট")}
-                  className="py-1.5 px-2.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
+                  className="py-2 px-3 rounded-lg bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
                 >
-                  <Image className="h-3 w-3" />
+                  <Image className="h-3.5 w-3.5" />
                   <span>ছবি ডাউনলোড (PNG)</span>
                 </button>
               </div>
@@ -494,9 +497,9 @@ export default function Bank({
                   ) : (
                     displayBankRows.map((t) => (
                         <tr key={t.id} className="hover:bg-amber-50/10 transition-all">
-                          <td className="py-2.5 px-2 font-sans text-[11px] text-slate-650 whitespace-nowrap">{toBanglaNumber(t.date)}</td>
+                          <td className="py-2.5 px-2 font-sans text-[11px] text-slate-600 whitespace-nowrap">{toBanglaNumber(t.date)}</td>
                           <td className="py-2.5 px-2">
-                            <span className="font-bold block w-[150px] truncate">{t.bankName}</span>
+                            <span className="font-bold block max-w-[150px] truncate text-[#0F213E]">{t.bankName}</span>
                             <span className="text-[9px] text-stone-400 font-sans block max-w-[150px] truncate">{t.note}</span>
                           </td>
                           <td className="py-2.5 px-2 text-center">
@@ -511,7 +514,7 @@ export default function Bank({
                                 {t.type === 'deposit' ? 'জমা' : t.type === 'profit' ? 'লভ্যাংশ' : 'উত্তোলন'}
                               </span>
                               <span className="text-[8px] text-stone-400">
-                                {t.period === 'since_12_march' ? '১২ মার্চ থেকে' : 'পুরাতন জমার খাতা'}
+                                {t.period === 'since_12_march' ? activePeriodLabels.sinceShort : activePeriodLabels.priorShort}
                               </span>
                             </div>
                           </td>
@@ -529,7 +532,7 @@ export default function Bank({
                   )}
                 </tbody>
                 <tfoot>
-                  <tr className="border-t border-stone-300 font-bold bg-slate-100 text-[11px] text-slate-800">
+                  <tr className="border-t border-stone-300 font-bold bg-[#F3F6FA] text-[11px] text-[#0F213E]">
                     <td colSpan={3} className="py-2.5 px-2 text-right font-bold">সর্বমোট হিসাব:</td>
                     <td className="py-2.5 px-2 text-right font-mono font-bold text-emerald-800">
                       {formatBengaliCurrency(totalDeposited)}
@@ -537,7 +540,7 @@ export default function Bank({
                     <td className="py-2.5 px-2 text-right font-mono font-bold text-amber-800">
                       {formatBengaliCurrency(totalProfit)}
                     </td>
-                    <td className="py-2.5 px-2 text-right font-mono font-bold text-red-650">
+                    <td className="py-2.5 px-2 text-right font-mono font-bold text-red-600">
                       {formatBengaliCurrency(totalWithdrawn)}
                     </td>
                   </tr>

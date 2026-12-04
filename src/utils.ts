@@ -1,5 +1,62 @@
-import { DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, BankTransaction, PeriodType } from './types';
+import { DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, BankTransaction, PeriodType, PeriodLabelsConfig } from './types';
 import html2canvas from 'html2canvas';
+
+export const DEFAULT_PERIOD_LABELS: PeriodLabelsConfig = {
+  allTitle: 'যৌথ হিসাব (সব সময়)',
+  allShort: 'যৌথ (সব)',
+  priorTitle: 'পুরাতন হিসাব (১২ মার্চ আগে)',
+  priorShort: '১২ মার্চ আগে',
+  priorDesc: '১২ মার্চ ২০২৫ এর পূর্বের',
+  sinceTitle: 'নতুন হিসাব (১২ মার্চ পরে)',
+  sinceShort: '১২ মার্চ পরে',
+  sinceDesc: '১২ মার্চ ২০২৫ পরবর্তী'
+};
+
+export function getPeriodLabels(): PeriodLabelsConfig {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('sh_period_labels');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          ...DEFAULT_PERIOD_LABELS,
+          ...(parsed && typeof parsed === 'object' ? parsed : {})
+        };
+      }
+    } catch (e) {
+      console.warn('Could not parse sh_period_labels from localStorage:', e);
+    }
+  }
+  return { ...DEFAULT_PERIOD_LABELS };
+}
+
+export function savePeriodLabelsLocal(labels: PeriodLabelsConfig): void {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem('sh_period_labels', JSON.stringify(labels));
+    } catch (e) {
+      console.warn('Could not save sh_period_labels to localStorage:', e);
+    }
+  }
+}
+
+export function formatPeriodLabel(
+  period: 'all' | PeriodType,
+  labels: PeriodLabelsConfig = getPeriodLabels(),
+  variant: 'title' | 'short' | 'desc' = 'title'
+): string {
+  if (period === 'all') {
+    return variant === 'short' ? labels.allShort : labels.allTitle;
+  }
+  if (period === 'prior') {
+    if (variant === 'short') return labels.priorShort;
+    if (variant === 'desc') return labels.priorDesc;
+    return labels.priorTitle;
+  }
+  if (variant === 'short') return labels.sinceShort;
+  if (variant === 'desc') return labels.sinceDesc;
+  return labels.sinceTitle;
+}
 
 // Get active language
 export function getAppLanguage(): 'bn' | 'en' {
@@ -530,18 +587,32 @@ export function replaceOklchInString(str: string): string {
 }
 
 // Download an HTML element as PNG image using html2canvas
-export async function downloadElementAsImage(elementId: string, fileName: string) {
+export async function downloadElementAsImage(
+  elementId: string,
+  fileName: string,
+  options?: { width?: number; minHeight?: number }
+) {
   const element = document.getElementById(elementId);
   if (!element) {
     console.error(`Element with id ${elementId} not found`);
     return;
   }
 
-  // Force a wide desktop layout context (at least 1200px) during capture to avoid responsive wrapping or cropping on mobile
-  const targetWidth = Math.max(element.scrollWidth, 1200);
+  // Force a wide desktop layout context (default 1200px, or explicit width like 794px for A4)
+  const targetWidth = options?.width ?? Math.max(element.scrollWidth, 1200);
+  const targetHeight = Math.max(element.scrollHeight, options?.minHeight ?? 1400);
 
   // Backup original window.getComputedStyle
   const originalGetComputedStyle = window.getComputedStyle;
+
+  // Ensure web fonts (e.g. Hind Siliguri) have finished loading before capture
+  if (document.fonts && document.fonts.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed even if document.fonts.ready rejects
+    }
+  }
 
   // Intercept and proxy getComputedStyle calls to replace any oklch() or oklab() color outputs on the fly
   window.getComputedStyle = function (el, pseudo) {
@@ -571,25 +642,108 @@ export async function downloadElementAsImage(elementId: string, fileName: string
   
   try {
     const canvas = await html2canvas(element, {
-      scale: 2, // High resolution scaling
+      scale: 3, // Crystal-clear 3x high resolution scaling
       useCORS: true,
       backgroundColor: '#ffffff',
       logging: false,
       scrollX: 0,
       scrollY: 0,
       windowWidth: targetWidth,
-      windowHeight: 1400, // Tall window context for complete layout
+      windowHeight: targetHeight,
       ignoreElements: (el) => {
         return el.classList.contains('no-print') || el.classList.contains('print-hide');
       },
       onclone: (clonedDoc) => {
         const clonedElement = clonedDoc.getElementById(elementId);
         if (clonedElement) {
-          // Force cloned element to stretch to its full content width
+          // Reset any responsive mobile CSS transforms on parent stage containers before capture
+          let ancestor = clonedElement.parentElement;
+          while (ancestor && ancestor !== clonedDoc.body) {
+            ancestor.style.transform = 'none';
+            ancestor.style.width = 'auto';
+            ancestor.style.height = 'auto';
+            ancestor.style.maxWidth = 'none';
+            ancestor.style.overflow = 'visible';
+            ancestor = ancestor.parentElement;
+          }
+
+          // Force cloned element to stretch cleanly to target width without clipping outer borders
           clonedElement.style.width = `${targetWidth}px`;
           clonedElement.style.maxWidth = 'none';
+          clonedElement.style.transform = 'none';
           clonedElement.style.overflow = 'visible';
           clonedElement.style.height = 'auto';
+          clonedElement.style.boxSizing = 'border-box';
+
+          // Convert any <input>, <textarea>, or <select> inside the cloned target to plain <div> elements so values never clip
+          const formControls = clonedElement.querySelectorAll('input, textarea, select');
+          formControls.forEach((control) => {
+            const inputEl = control as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+            if (inputEl.type === 'hidden' || inputEl.type === 'file') return;
+
+            const replacement = clonedDoc.createElement('div');
+            replacement.className = inputEl.className;
+            if (inputEl.tagName === 'SELECT') {
+              const selectEl = inputEl as HTMLSelectElement;
+              replacement.textContent = selectEl.options[selectEl.selectedIndex]?.text || selectEl.value || '';
+            } else {
+              replacement.textContent = inputEl.value || '';
+            }
+            replacement.style.height = 'auto';
+            replacement.style.minHeight = '32px';
+            replacement.style.lineHeight = '1.6';
+            replacement.style.padding = '6px 8px';
+            replacement.style.overflow = 'visible';
+            replacement.style.whiteSpace = 'normal';
+            replacement.style.wordBreak = 'break-word';
+            inputEl.parentNode?.replaceChild(replacement, inputEl);
+          });
+
+          // Remove any leftover truncate classes inside passbook info areas
+          const truncatedNodes = clonedElement.querySelectorAll('.passbook-info-grid .truncate, .passbook-meta-value.truncate');
+          truncatedNodes.forEach((node: any) => {
+            node.classList.remove('truncate');
+          });
+
+          // Remove fixed height / overflow clipping from passbook info grids, rows, cells, and values
+          const infoGrids = clonedElement.querySelectorAll('.passbook-info-grid');
+          infoGrids.forEach((grid: any) => {
+            grid.style.setProperty('height', 'auto', 'important');
+            grid.style.setProperty('overflow', 'visible', 'important');
+            grid.style.setProperty('line-height', '1.6', 'important');
+          });
+
+          const infoRows = clonedElement.querySelectorAll('.passbook-info-row');
+          infoRows.forEach((row: any) => {
+            row.style.setProperty('height', 'auto', 'important');
+            row.style.setProperty('overflow', 'visible', 'important');
+            row.style.setProperty('line-height', '1.6', 'important');
+          });
+
+          const metaCells = clonedElement.querySelectorAll('.passbook-meta-cell');
+          metaCells.forEach((cell: any) => {
+            cell.style.setProperty('height', 'auto', 'important');
+            cell.style.setProperty('min-height', '32px', 'important');
+            cell.style.setProperty('line-height', '1.6', 'important');
+            cell.style.setProperty('padding', '6px 8px', 'important');
+            cell.style.setProperty('overflow', 'visible', 'important');
+          });
+
+          const firstRowCells = clonedElement.querySelectorAll('.passbook-info-row-first .passbook-meta-cell');
+          firstRowCells.forEach((cell: any) => {
+            cell.style.setProperty('padding-top', '8px', 'important');
+            cell.style.setProperty('padding-bottom', '8px', 'important');
+          });
+
+          const metaValues = clonedElement.querySelectorAll('.passbook-meta-value');
+          metaValues.forEach((valEl: any) => {
+            valEl.style.setProperty('height', 'auto', 'important');
+            valEl.style.setProperty('line-height', '1.6', 'important');
+            valEl.style.setProperty('overflow', 'visible', 'important');
+            valEl.style.setProperty('white-space', 'normal', 'important');
+            valEl.style.setProperty('text-overflow', 'clip', 'important');
+            valEl.style.setProperty('word-break', 'break-word', 'important');
+          });
 
           // Force all internal scrollable containers to be fully visible (no scrollbar cropping)
           const scrollContainers = clonedElement.querySelectorAll('.overflow-x-auto, [style*="overflow"]');

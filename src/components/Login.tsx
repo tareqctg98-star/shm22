@@ -110,8 +110,8 @@ export default function Login({ members, onLogin, language }: LoginProps) {
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 flex items-center justify-center p-4 selection:bg-natural-gold selection:text-white"
-         style={{ backgroundImage: 'radial-gradient(#1B433215 1px, transparent 1px)', backgroundSize: '24px 24px' }}>
+    <div className="min-h-screen bg-[#F7F5EE] flex items-center justify-center p-4 selection:bg-[#C6933A] selection:text-white"
+         style={{ backgroundImage: 'radial-gradient(#0F213E14 1px, transparent 1px)', backgroundSize: '24px 24px' }}>
       
       <div className="w-full max-w-md bg-white rounded-[32px] border border-stone-200/60 p-6 md:p-8 shadow-xl flex flex-col gap-6 relative">
         
@@ -127,7 +127,7 @@ export default function Login({ members, onLogin, language }: LoginProps) {
             <h1 className="text-lg md:text-xl font-extrabold text-natural-green tracking-tight">
               {language === 'en' ? 'Shamsul Huda Smriti Sangsad (R:)' : 'অ:ছৈ: শামশুল হুদা(রা:) স্মৃতি সংসদ'}
             </h1>
-            <p className="text-[10px] text-natural-mint/90 uppercase tracking-widest font-mono font-black">
+            <p className="text-[10px] text-[#C6933A] uppercase tracking-widest font-mono font-black">
               {language === 'en' ? 'Digital Accounts Ledger Portal' : 'বন্ধুদের সমিতি হিসাব পোর্টাল ও ডিজিটাল খতিয়ান'}
             </p>
           </div>

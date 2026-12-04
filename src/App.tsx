@@ -31,7 +31,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   Save,
-  LogOut
+  LogOut,
+  Home,
+  Plus
 } from 'lucide-react';
 import { 
   Member, 
@@ -41,7 +43,8 @@ import {
   ExpenseTransaction, 
   BankTransaction,
   PeriodType,
-  UserVisitLog
+  UserVisitLog,
+  PeriodLabelsConfig
 } from './types';
 import { 
   initialMembers, 
@@ -51,7 +54,16 @@ import {
   initialExpenses, 
   initialBankTransactions 
 } from './mockData';
-import { calculateSummary, toBanglaNumber, formatBengaliCurrency, getDigitalIdForMember } from './utils';
+import { 
+  calculateSummary, 
+  toBanglaNumber, 
+  formatBengaliCurrency, 
+  getDigitalIdForMember,
+  DEFAULT_PERIOD_LABELS,
+  getPeriodLabels,
+  savePeriodLabelsLocal,
+  formatPeriodLabel
+} from './utils';
 import { 
   db, 
   onSnapshot, 
@@ -77,7 +89,8 @@ import {
   wipeAllDatabaseCompletely,
   restoreAllDataToFirestore,
   saveUserVisitLogToFirestore,
-  saveLogoToFirestore
+  saveLogoToFirestore,
+  savePeriodLabelsToFirestore
 } from './firebase';
 const shmLogo = '/icon.svg';
 
@@ -88,6 +101,7 @@ import Loans from './components/Loans';
 import Transactions from './components/Transactions';
 import Bank from './components/Bank';
 import Reports from './components/Reports';
+import DataManager from './components/DataManager';
 import Login from './components/Login';
 
 export default function App() {
@@ -165,8 +179,9 @@ export default function App() {
     window.location.reload();
   };
 
-  // Mobile navigation drawer toggle
+  // Navigation drawer toggle (used on both desktop & mobile like the reference layout)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [quickPostSignal, setQuickPostSignal] = useState(0);
 
   // Confirmation state for iframe sandbox safety
   const [isResetConfirming, setIsResetConfirming] = useState(false);
@@ -276,15 +291,15 @@ export default function App() {
   });
 
   // Global Navigation panel active tab
-  const [activeTab, _setActiveTab] = useState<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'settings'>('dashboard');
-  const [reportsCategoryTab, setReportsCategoryTab] = useState<'statement' | 'comparison' | 'members_summary' | 'dual_period_savings'>('statement');
+  const [activeTab, _setActiveTab] = useState<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'data_manager' | 'settings'>('dashboard');
+  const [reportsCategoryTab, setReportsCategoryTab] = useState<'easy_report' | 'statement' | 'comparison' | 'members_summary' | 'dual_period_savings'>('easy_report');
 
-  const handleNavigateToReports = (subtab: 'statement' | 'comparison' | 'members_summary' | 'dual_period_savings') => {
+  const handleNavigateToReports = (subtab: 'easy_report' | 'statement' | 'comparison' | 'members_summary' | 'dual_period_savings') => {
     setReportsCategoryTab(subtab);
     setActiveTab('reports');
   };
 
-  const setActiveTab = React.useCallback((value: React.SetStateAction<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'settings'>) => {
+  const setActiveTab = React.useCallback((value: React.SetStateAction<'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'data_manager' | 'settings'>) => {
     _setActiveTab((prev) => {
       const next = typeof value === 'function' ? (value as Function)(prev) : value;
       if (prev !== next && typeof window !== 'undefined' && window.history) {
@@ -318,8 +333,64 @@ export default function App() {
     };
   }, []);
 
-  // Chronological period selector filter: "all" (সব যৌথ) vs "prior" (পুরাতন) vs "since_12_march" (১২ মার্চ ২০২৫)
+  // Chronological period selector filter & editable period display labels
   const [selectedPeriod, setSelectedPeriod] = useState<'all' | PeriodType>('all');
+  const [periodLabels, setPeriodLabels] = useState<PeriodLabelsConfig>(() => getPeriodLabels());
+  const [isPeriodEditorOpen, setIsPeriodEditorOpen] = useState(false);
+  const [draftPeriodLabels, setDraftPeriodLabels] = useState<PeriodLabelsConfig>(() => getPeriodLabels());
+  const [isSavingPeriodLabels, setIsSavingPeriodLabels] = useState(false);
+
+  const openPeriodEditor = () => {
+    setDraftPeriodLabels({ ...periodLabels });
+    setIsPeriodEditorOpen(true);
+  };
+
+  const handleSavePeriodLabels = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: PeriodLabelsConfig = {
+      allTitle: draftPeriodLabels.allTitle.trim() || DEFAULT_PERIOD_LABELS.allTitle,
+      allShort: draftPeriodLabels.allShort.trim() || DEFAULT_PERIOD_LABELS.allShort,
+      priorTitle: draftPeriodLabels.priorTitle.trim() || DEFAULT_PERIOD_LABELS.priorTitle,
+      priorShort: draftPeriodLabels.priorShort.trim() || DEFAULT_PERIOD_LABELS.priorShort,
+      priorDesc: draftPeriodLabels.priorDesc.trim(),
+      sinceTitle: draftPeriodLabels.sinceTitle.trim() || DEFAULT_PERIOD_LABELS.sinceTitle,
+      sinceShort: draftPeriodLabels.sinceShort.trim() || DEFAULT_PERIOD_LABELS.sinceShort,
+      sinceDesc: draftPeriodLabels.sinceDesc.trim(),
+      updatedAt: new Date().toISOString()
+    };
+    setIsSavingPeriodLabels(true);
+    try {
+      setPeriodLabels(cleaned);
+      savePeriodLabelsLocal(cleaned);
+      await savePeriodLabelsToFirestore(cleaned);
+      setIsPeriodEditorOpen(false);
+      setSettingsFeedback({
+        type: 'success',
+        text: language === 'en' ? 'Period names updated successfully!' : 'সময়কালের নাম ও বিবরণ সফলভাবে সংরক্ষণ করা হয়েছে!'
+      });
+      setTimeout(() => setSettingsFeedback(null), 3500);
+    } catch (err) {
+      console.error('Failed to save period labels:', err);
+      setIsPeriodEditorOpen(false);
+    } finally {
+      setIsSavingPeriodLabels(false);
+    }
+  };
+
+  const handleResetPeriodLabels = async () => {
+    const resetVal: PeriodLabelsConfig = {
+      ...DEFAULT_PERIOD_LABELS,
+      updatedAt: new Date().toISOString()
+    };
+    setDraftPeriodLabels(resetVal);
+    setPeriodLabels(resetVal);
+    savePeriodLabelsLocal(resetVal);
+    try {
+      await savePeriodLabelsToFirestore(resetVal);
+    } catch (err) {
+      console.error('Failed to reset period labels:', err);
+    }
+  };
 
   const [logoUrl, setLogoUrl] = useState<string>(() => {
     return (typeof window !== 'undefined' && localStorage.getItem('sh_custom_logo')) || '/icon.svg';
@@ -508,6 +579,20 @@ export default function App() {
       console.warn('Could not load custom logo from firestore:', error);
     });
 
+    const unsubPeriodLabels = onSnapshot(doc(db, 'system_config', 'period_labels'), (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data() as Partial<PeriodLabelsConfig>;
+        const merged: PeriodLabelsConfig = {
+          ...DEFAULT_PERIOD_LABELS,
+          ...data
+        };
+        savePeriodLabelsLocal(merged);
+        setPeriodLabels(merged);
+      }
+    }, (error) => {
+      console.warn('Could not load period labels from firestore:', error);
+    });
+
     return () => {
       unsubMembers();
       unsubDeposits();
@@ -517,6 +602,7 @@ export default function App() {
       unsubBank();
       unsubVisits();
       unsubLogo();
+      unsubPeriodLabels();
     };
   }, []);
 
@@ -525,7 +611,11 @@ export default function App() {
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      alert(language === 'en' ? 'Please select a valid image file!' : 'অনুগ্রহ করে একটি সঠিক ছবি নির্বাচন করুন!');
+      setSettingsFeedback({
+        type: 'error',
+        text: language === 'en' ? 'Please select a valid image file!' : 'অনুগ্রহ করে একটি সঠিক ছবি নির্বাচন করুন!'
+      });
+      setTimeout(() => setSettingsFeedback(null), 3500);
       return;
     }
 
@@ -842,6 +932,54 @@ export default function App() {
     await deleteExpenseFromFirestore(id);
   };
 
+  const handleUpdateBankTransaction = async (id: string, updatedData: Partial<BankTransaction>) => {
+    const found = bankTransactions.find(b => b.id === id);
+    if (!found) return;
+    const mergedBank: BankTransaction = {
+      ...found,
+      ...updatedData,
+      id,
+      note: String((updatedData.note !== undefined ? updatedData.note : found.note) || '').slice(0, 500)
+    };
+    setBankTransactions(prev => prev.map(b => b.id === id ? mergedBank : b));
+    await saveBankTransactionToFirestore(mergedBank);
+
+    const linkedIncomeId = `inc-${id}`;
+    if (mergedBank.type === 'profit') {
+      const existingInc = incomes.find(i => i.id === linkedIncomeId);
+      const incomeNote = mergedBank.note
+        ? `${mergedBank.bankName} — ${mergedBank.note}`
+        : `${mergedBank.bankName} (ব্যাংক প্রদত্ত লভ্যাংশ)`;
+      const syncedIncome: IncomeTransaction = {
+        id: linkedIncomeId,
+        category: existingInc?.category || 'ব্যাংক লভ্যাংশ প্রাপ্তি',
+        amount: mergedBank.amount,
+        date: mergedBank.date,
+        period: mergedBank.period,
+        note: incomeNote.slice(0, 500)
+      };
+      setIncomes(prev =>
+        prev.some(i => i.id === linkedIncomeId)
+          ? prev.map(i => i.id === linkedIncomeId ? syncedIncome : i)
+          : [...prev, syncedIncome]
+      );
+      await saveIncomeToFirestore(syncedIncome);
+    } else if (incomes.some(i => i.id === linkedIncomeId)) {
+      setIncomes(prev => prev.filter(i => i.id !== linkedIncomeId));
+      await deleteIncomeFromFirestore(linkedIncomeId);
+    }
+  };
+
+  const handleDeleteBankTransaction = async (id: string) => {
+    setBankTransactions(prev => prev.filter(b => b.id !== id));
+    await deleteBankTransactionFromFirestore(id);
+    const linkedIncomeId = `inc-${id}`;
+    if (incomes.some(i => i.id === linkedIncomeId)) {
+      setIncomes(prev => prev.filter(i => i.id !== linkedIncomeId));
+      await deleteIncomeFromFirestore(linkedIncomeId);
+    }
+  };
+
   // State calculations for the current filtered reporting time
   const currentSummary = calculateSummary(selectedPeriod, deposits, loans, incomes, expenses, bankTransactions);
 
@@ -849,10 +987,11 @@ export default function App() {
   const menuItems = [
     { id: 'dashboard', label: language === 'en' ? 'Dashboard' : 'ড্যাশবোর্ড', icon: LayoutDashboard },
     { id: 'members', label: language === 'en' ? 'Members Ledger' : 'সদস্য খতিয়ান (সঞ্চয়)', icon: Users },
-    { id: 'loans', label: language === 'en' ? 'Loan Accounts' : 'ধার ব্যবস্থাপনা (ঋণ)', icon: Coins },
+    { id: 'loans', label: language === 'en' ? 'One-Time Loans' : 'এককালীন ঋণ ব্যবস্থাপনা', icon: Coins },
     { id: 'transactions', label: language === 'en' ? 'Income & Expenses' : 'আয় ও ব্যয় পোস্টিং', icon: ArrowDownUp },
     { id: 'bank', label: language === 'en' ? 'Bank Accounts' : 'ব্যাংক হিসাব', icon: Building2 },
-    { id: 'reports', label: language === 'en' ? 'Reports & Statements' : 'আয়-বিবরণী ও তুলনা', icon: FileSpreadsheet },
+    { id: 'reports', label: language === 'en' ? 'Reports & Statements' : 'আয়-ব্যয় ও সহজ রিপোর্ট', icon: FileSpreadsheet },
+    { id: 'data_manager', label: language === 'en' ? 'All Data Control' : 'সকল তথ্য ব্যবস্থাপনা', icon: Database },
     { id: 'settings', label: language === 'en' ? 'System Settings' : 'সেটিংস ও তথ্য সংশোধন ⚙️', icon: Settings },
   ] as const;
 
@@ -987,8 +1126,11 @@ export default function App() {
           }, 5000);
         })
         .catch(() => {
-          // fallback
-          alert(language === 'en' ? 'Failed to auto-copy, please select and copy the code manually.' : 'স্বয়ংক্রিয়াভাবে কপি করা যায়নি, দয়া করে ব্যাকআপ বাটন ব্যবহার করুন।');
+          setSettingsFeedback({
+            type: 'error',
+            text: language === 'en' ? 'Failed to auto-copy, please use the download backup button.' : 'স্বয়ংক্রিয়ভাবে কপি করা যায়নি, দয়া করে ব্যাকআপ ফাইল ডাউনলোড বাটন ব্যবহার করুন।'
+          });
+          setTimeout(() => setSettingsFeedback(null), 4000);
         });
     } catch (err) {
       console.error(err);
@@ -1120,6 +1262,8 @@ export default function App() {
   const handleDeleteSettingsItem = async (category: 'members' | 'deposits' | 'loans' | 'transactions' | 'bank', id: string) => {
     if (category === 'members') {
       setMembers(prev => prev.filter(m => m.id !== id));
+      setDeposits(prev => prev.filter(d => d.memberId !== id));
+      setLoans(prev => prev.filter(l => l.memberId !== id));
       await deleteMemberFromFirestore(id);
       
       // Delete associated deposits and loans to keep database consistent
@@ -1187,27 +1331,28 @@ export default function App() {
         await saveLoanToFirestore({ ...found, ...updatedData });
       }
     } else if (category === 'transactions') {
+      const { txType: _ignoreTxType, ...cleanTxData } = updatedData || {};
       let foundInc = incomes.find(i => i.id === id);
       let foundExp = expenses.find(e => e.id === id);
       
       setIncomes(prev => {
         const index = prev.findIndex(item => item.id === id);
         if (index !== -1) {
-          return prev.map(item => item.id === id ? { ...item, ...updatedData } : item);
+          return prev.map(item => item.id === id ? { ...item, ...cleanTxData } : item);
         }
         return prev;
       });
       if (foundInc) {
-        await saveIncomeToFirestore({ ...foundInc, ...updatedData });
+        await saveIncomeToFirestore({ ...foundInc, ...cleanTxData });
         if (id.startsWith('inc-bank-')) {
           const linkedBankId = id.replace(/^inc-/, '');
           const linkedBank = bankTransactions.find(b => b.id === linkedBankId && b.type === 'profit');
           if (linkedBank) {
             const bankUpdates: Partial<BankTransaction> = {};
-            if (updatedData.amount !== undefined) bankUpdates.amount = updatedData.amount;
-            if (updatedData.date !== undefined) bankUpdates.date = updatedData.date;
-            if (updatedData.period !== undefined) bankUpdates.period = updatedData.period;
-            if (updatedData.note !== undefined) bankUpdates.note = String(updatedData.note).slice(0, 500);
+            if (cleanTxData.amount !== undefined) bankUpdates.amount = cleanTxData.amount;
+            if (cleanTxData.date !== undefined) bankUpdates.date = cleanTxData.date;
+            if (cleanTxData.period !== undefined) bankUpdates.period = cleanTxData.period;
+            if (cleanTxData.note !== undefined) bankUpdates.note = String(cleanTxData.note).slice(0, 500);
             const updatedBank = { ...linkedBank, ...bankUpdates };
             setBankTransactions(prev => prev.map(b => b.id === linkedBankId ? updatedBank : b));
             await saveBankTransactionToFirestore(updatedBank);
@@ -1218,12 +1363,12 @@ export default function App() {
       setExpenses(prev => {
         const index = prev.findIndex(item => item.id === id);
         if (index !== -1) {
-          return prev.map(item => item.id === id ? { ...item, ...updatedData } : item);
+          return prev.map(item => item.id === id ? { ...item, ...cleanTxData } : item);
         }
         return prev;
       });
       if (foundExp) {
-        await saveExpenseToFirestore({ ...foundExp, ...updatedData });
+        await saveExpenseToFirestore({ ...foundExp, ...cleanTxData });
       }
     } else if (category === 'bank') {
       setBankTransactions(prev => prev.map(b => b.id === id ? { ...b, ...updatedData } : b));
@@ -1343,243 +1488,333 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-natural-cream text-natural-green flex flex-col antialiased">
+    <div className="min-h-screen bg-[#F7F5EE] text-[#0F213E] flex flex-col antialiased overflow-x-hidden">
       
-      {/* Primary Top App Bar */}
-      <header className="sticky top-0 z-40 bg-natural-green text-natural-cream shadow-md border-b-4 border-natural-gold py-4 px-4 md:px-6">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+      {/* Primary Top App Bar — Deep Royal Navy (#0F213E) */}
+      <header className="sticky top-0 z-40 bg-[#0F213E] text-white shadow-md border-b border-[#1E355A] py-3 px-4 md:px-6">
+        <div className="max-w-[1280px] mx-auto flex items-center justify-between gap-4">
           
-          <div className="flex items-center gap-3">
-            {/* Hamburger for mobile screens */}
+          <div className="flex items-center gap-3 min-w-0">
+            {/* Menu Drawer Trigger (Desktop & Mobile) */}
             <button 
+              type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="lg:hidden p-1.5 rounded-lg hover:bg-natural-hover-green transition"
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-white text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap ${
+                activeTab === 'settings'
+                  ? 'bg-[#C6933A]/20 border-[#C6933A]'
+                  : 'bg-[#162C4E] hover:bg-[#1E3963] border-[#2B4670]'
+              }`}
               aria-label={language === 'en' ? "Open Menu" : "মেনু খুলুন"}
             >
-              {isMobileMenuOpen ? <X className="h-5 w-5 text-natural-gold" /> : <Menu className="h-5 w-5 text-natural-gold" />}
+              {isMobileMenuOpen ? <X className="h-4 w-4 text-[#D8A24A]" /> : <Menu className="h-4 w-4 text-[#D8A24A]" />}
+              <span>{language === 'en' ? 'Menu' : 'মেনু'}</span>
             </button>
             
             {/* Logo Brand Title */}
             <button 
+              type="button"
               onClick={() => {
                 setActiveTab('dashboard');
                 setIsMobileMenuOpen(false);
               }}
-              className="flex items-center gap-3 hover:opacity-90 active:scale-95 transition-all text-left border-none bg-transparent cursor-pointer p-0 select-none"
+              className="flex items-center gap-2.5 hover:opacity-90 active:scale-[0.99] transition-all text-left border-none bg-transparent cursor-pointer p-0 select-none min-w-0"
               title={language === 'en' ? "Back to Dashboard" : "ড্যাশবোর্ডে ফিরে যান"}
             >
               <img 
                 src={logoUrl} 
                 alt="Association Logo" 
-                className="w-11 h-11 rounded-full object-cover shrink-0 shadow-sm border border-natural-gold"
+                className="w-9 h-9 rounded-lg object-cover shrink-0 shadow-sm bg-white p-0.5 border border-[#C6933A]/60"
                 referrerPolicy="no-referrer"
               />
-              <div>
-                <h1 className="text-sm md:text-md font-extrabold tracking-tight text-white">
+              <div className="min-w-0">
+                <h1 className="text-xs sm:text-sm md:text-base font-extrabold tracking-tight text-white truncate">
                   {language === 'en' ? 'Shamsul Huda Smriti Sangsad (R:)' : 'অ:ছৈ: শামশুল হুদা(রা:) স্মৃতি সংসদ'}
                 </h1>
+                <p className="text-[10px] text-[#D8A24A] font-semibold hidden sm:block leading-none mt-0.5 truncate">
+                  {language === 'en' ? 'Digital Samity Accounts Portal' : 'ডিজিটাল সমিতি হিসাব পোর্টাল'}
+                </p>
               </div>
             </button>
           </div>
 
-          {/* Right Header Corner: Identity badge + Hand Cash + Logout Button */}
-          <div className="flex items-center gap-2 sm:gap-4">
+          {/* Right Header Corner: Hand Cash Pill + Gold Quick Post + Logout Button */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             
-            {/* Identity Badge */}
-            <div className="hidden sm:flex flex-col items-end px-3 py-1 rounded bg-emerald-950/20 border border-white/5 text-right">
-              <span className="text-[9px] text-natural-gold font-bold uppercase tracking-wider">
-                {language === 'en' ? 'Profile:' : 'লগইন প্রোফাইল:'}
-              </span>
-              <span className="text-[11px] font-extrabold text-white">
-                {userRole === 'admin' 
-                  ? '🛡️ এডমিন' 
-                  : `👤 ${members.find(m => m.id === loggedInMemberId)?.name || 'সদস্য'}`}
-              </span>
+            {/* Hand Cash Pill */}
+            <div className="hidden md:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#162C4E] border border-[#2B4670] text-xs font-semibold text-slate-200 whitespace-nowrap tabular-nums">
+              <span className="text-slate-300">{language === 'en' ? 'Hand Cash:' : 'হাতে নগদ:'}</span>
+              <span className="font-bold text-white font-mono">{formatBengaliCurrency(currentSummary.endingCash)}</span>
             </div>
+
+            {/* Primary Gold CTA: Quick Posting (Admin only) */}
+            {userRole === 'admin' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('dashboard');
+                  setIsMobileMenuOpen(false);
+                  setQuickPostSignal(s => s + 1);
+                }}
+                className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] font-extrabold text-xs shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+                <span>{language === 'en' ? 'Quick Post' : 'দ্রুত পোস্টিং'}</span>
+              </button>
+            )}
 
             {/* Logout Button */}
             <button
+              type="button"
               onClick={handleLogout}
-              className="p-1.5 rounded-lg bg-emerald-950/40 hover:bg-red-950/40 active:scale-95 text-stone-300 border border-white/5 flex items-center justify-center cursor-pointer transition select-none"
+              className="px-3 py-1.5 rounded-lg bg-[#162C4E] hover:bg-red-950/60 border border-[#2B4670] text-slate-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition select-none whitespace-nowrap shrink-0"
               title={language === 'en' ? 'Logout' : 'লগআউট'}
             >
-              <LogOut className="h-4 w-4 text-amber-300" />
+              <LogOut className="h-3.5 w-3.5 text-[#D8A24A]" />
+              <span className="hidden sm:inline">{language === 'en' ? 'Logout' : 'লগ আউট'}</span>
             </button>
 
           </div>
         </div>
       </header>
-      {/* Main Grid Wrapper */}
-      <div className="max-w-7xl mx-auto w-full flex-1 flex flex-col lg:flex-row gap-6 p-4 md:p-6">
-        
-        {/* Sidebar Nav */}
-        <aside className="w-full lg:w-64 shrink-0 space-y-6 hidden lg:block">
-          
-          <div className="bg-white rounded-2xl shadow-sm p-4 border border-natural-green/10 space-y-4">
-            <span className="text-[10px] text-natural-green/45 font-bold uppercase tracking-wider block px-2">সূচীপত্র (নেভিগেশন)</span>
-            <nav className="space-y-1.5">
-              {menuItems.map((item) => {
-                const IconComp = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => setActiveTab(item.id)}
-                    className={`w-full text-left py-3 px-4 rounded-xl font-bold text-xs transition-colors flex items-center gap-3 cursor-pointer border ${
-                      isActive 
-                        ? 'bg-natural-green text-white border-natural-green shadow' 
-                        : 'bg-white text-natural-green border-natural-green/20 hover:bg-natural-warm'
-                    }`}
-                  >
-                    <IconComp className={`h-4.5 w-4.5 shrink-0 ${isActive ? 'text-natural-gold' : 'text-natural-green/60'}`} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
 
-          {/* Quick Stats Sidebar box */}
-          <div className="bg-natural-warm rounded-2xl shadow-sm p-5 border-b-4 border-natural-green text-xs space-y-3">
-            <h4 className="font-bold text-natural-green flex items-center gap-1.5">
-              <Calendar className="h-4 w-4 text-natural-gold" />
-              হিসাবের সময়কাল নির্বাচন
-            </h4>
-            <div className="space-y-1.5">
-              {[
-                { id: 'all', label: 'যৌথ হিসাব (সব সময়)', desc: 'পুরাতন ও নতুন সব একত্রে' },
-                { id: 'prior', label: 'পুরাতন হিসাব', desc: '১২ মার্চ ২০২৫ এর পূর্বের' },
-                { id: 'since_12_march', label: 'নতুন হিসাব', desc: '১২ মার্চ ২০২৫ পরবর্তী' }
-              ].map((p) => {
-                const isSelected = selectedPeriod === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setSelectedPeriod(p.id as any)}
-                    className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
-                      isSelected 
-                        ? 'bg-natural-gold border-natural-gold text-natural-green font-bold shadow-sm' 
-                        : 'bg-white border-natural-green/15 text-natural-green hover:bg-natural-hover-warm'
-                    }`}
-                  >
-                    <p className="text-[11px] leading-tight">{p.label}</p>
-                    <p className="text-[9px] text-natural-green/50 font-normal mt-0.5">{p.desc}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+      {/* Main Content Wrapper (Centered Full-Width Canvas matching Reference Screenshot 1) */}
+      <div className="max-w-[1280px] mx-auto w-full flex-1 flex flex-col p-4 md:p-6">
 
-          {/* Account Period / Quick Stats Sidebar box */}
-        </aside>
-
-        {/* Mobile Navigation Drawer (Overlay Drawer) */}
+        {/* Dark Navy Slide-Out Navigation Drawer (Desktop & Mobile matching Reference Screenshot 2) */}
         {isMobileMenuOpen && (
           <div 
             onClick={() => setIsMobileMenuOpen(false)}
-            className="fixed inset-0 z-50 bg-natural-green/50 backdrop-blur-xs lg:hidden flex"
+            className="fixed inset-0 z-50 bg-[#091428]/60 backdrop-blur-[2px] flex"
           >
             <div 
               onClick={(e) => e.stopPropagation()}
-              className="w-72 bg-natural-cream h-full p-6 flex flex-col justify-between shadow-2xl border-r border-natural-green/20"
+              className="w-72 sm:w-80 bg-[#0F213E] text-white h-full flex flex-col justify-between shadow-2xl border-r border-[#243D66]"
             >
-              <div className="space-y-6 overflow-y-auto w-full">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <img 
-                      src={logoUrl} 
-                      alt="Association Logo" 
-                      className="w-9 h-9 rounded-full object-cover shrink-0 border border-natural-green bg-natural-green"
-                      referrerPolicy="no-referrer"
-                    />
-                    <span className="font-extrabold text-sm text-natural-green">
-                      {language === 'en' ? 'Sangsad Menu' : 'স্মৃতি সংসদ মেনু'}
-                    </span>
+              {/* Drawer Brand Header */}
+              <div className="p-4 border-b border-[#1E355A] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img 
+                    src={logoUrl} 
+                    alt="Association Logo" 
+                    className="w-10 h-10 rounded-lg object-cover shrink-0 bg-white p-0.5 border border-[#C6933A]/60"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="min-w-0">
+                    <h2 className="font-bold text-xs text-white leading-snug truncate">
+                      {language === 'en' ? 'Shamsul Huda Sangsad' : 'অধ্যক্ষ ছৈয়দ শামশুল হুদা(রাঃ) স্মৃতি সংসদ'}
+                    </h2>
+                    <p className="text-[10px] text-[#D8A24A] font-medium mt-0.5 truncate">
+                      {language === 'en' ? 'Accounts Ledger Portal' : 'ডিজিটাল সমিতি হিসাব পোর্টাল'}
+                    </p>
                   </div>
-                  <button 
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className="p-1.5 rounded-lg bg-natural-warm hover:bg-natural-hover-warm text-natural-green cursor-pointer"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
                 </div>
+                <button 
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="w-8 h-8 rounded-lg bg-[#162C4E] hover:bg-[#1E3963] border border-[#2B4670] text-slate-200 flex items-center justify-center cursor-pointer shrink-0 transition"
+                  aria-label="Close Menu"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-                {/* Mobile Menu Navigator list */}
-                <nav className="space-y-1.5 w-full">
-                  {menuItems.map((item) => {
-                    const IconComp = item.icon;
-                    const isActive = activeTab === item.id;
-                    return (
+              {/* Scrollable Grouped Menu Body */}
+              <div className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
+                {/* Top Quick Home Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('dashboard');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                    activeTab === 'dashboard'
+                      ? 'bg-[#C6933A] text-white shadow-sm'
+                      : 'bg-[#162C4E] hover:bg-[#1E3963] text-slate-100 border border-[#2B4670]'
+                  }`}
+                >
+                  <Home className="h-4 w-4" />
+                  <span>{language === 'en' ? 'Home' : 'হোম'}</span>
+                </button>
+
+                {/* Grouped Navigation Sections */}
+                {[
+                  {
+                    group: language === 'en' ? 'Main' : 'প্রধান',
+                    ids: ['dashboard'] as const
+                  },
+                  {
+                    group: language === 'en' ? 'Members & Savings' : 'সদস্য ও চাঁদা',
+                    ids: ['members'] as const
+                  },
+                  {
+                    group: language === 'en' ? 'Accounts & Bank' : 'হিসাব ও ব্যাংক',
+                    ids: ['transactions', 'bank'] as const
+                  },
+                  {
+                    group: language === 'en' ? 'Loans & Distribution' : 'ঋণ ও লেনদেন',
+                    ids: ['loans'] as const
+                  },
+                  {
+                    group: language === 'en' ? 'Admin & Reports' : 'প্রশাসন ও রিপোর্ট',
+                    ids: userRole === 'admin'
+                      ? (['reports', 'data_manager', 'settings'] as const)
+                      : (['reports', 'settings'] as const)
+                  }
+                ].map((section) => (
+                  <div key={section.group} className="space-y-1">
+                    <span className="text-[10.5px] font-semibold text-[#7A90B2] block px-2.5 pb-0.5">
+                      {section.group}
+                    </span>
+                    {section.ids.map((itemId) => {
+                      const item = menuItems.find(m => m.id === itemId);
+                      if (!item) return null;
+                      const IconComp = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className={`w-full text-left py-2.5 px-3 rounded-lg font-semibold text-xs flex items-center gap-3 transition-all cursor-pointer ${
+                            isActive 
+                              ? 'bg-[#C6933A] text-white font-bold shadow-sm' 
+                              : 'text-slate-200 hover:bg-[#183056]'
+                          }`}
+                        >
+                          <IconComp className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[#D8A24A]'}`} />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+
+                {/* Period Filter inside Drawer */}
+                <div className="border-t border-[#1E355A] pt-3.5 space-y-2">
+                  <div className="flex items-center justify-between px-2">
+                    <span className="text-[10.5px] font-semibold text-[#7A90B2]">
+                      {language === 'en' ? 'Accounting Period' : 'হিসাবের সময়কাল নির্বাচন'}
+                    </span>
+                    {userRole === 'admin' && (
                       <button
-                        key={item.id}
+                        type="button"
                         onClick={() => {
-                          setActiveTab(item.id);
                           setIsMobileMenuOpen(false);
+                          openPeriodEditor();
                         }}
-                        className={`w-full text-left py-2.5 px-3 rounded-xl font-bold text-xs flex items-center gap-3 transition-all border cursor-pointer ${
-                          isActive 
-                            ? 'bg-natural-green text-white border-natural-green shadow' 
-                            : 'bg-white text-natural-green border-natural-green/10 hover:bg-natural-warm'
-                        }`}
+                        className="flex items-center gap-1 text-[10px] font-bold text-[#F2C97D] hover:text-white bg-[#162C4E] hover:bg-[#1E3963] px-2 py-0.5 rounded border border-[#C6933A]/40 transition cursor-pointer"
+                        title="সময়কালের নাম ও বিবরণ এডিট করুন"
                       >
-                        <IconComp className={`h-4 w-4 ${isActive ? 'text-natural-gold' : 'text-natural-green/45'}`} />
-                        <span>{item.label}</span>
+                        <Edit className="h-3 w-3" />
+                        <span>নাম এডিট</span>
                       </button>
-                    );
-                  })}
-                </nav>
-
-                {/* Mobile Chronological Filter */}
-                <div className="border-t border-natural-green/15 pt-4 mt-6">
-                  <span className="text-[10px] font-bold text-natural-green/60 uppercase block mb-3">হিসাব সময়কাল ফিল্টার</span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 gap-1.5">
                     {[
-                      { id: 'all', label: 'যৌথ হিসাব (সব সময়)' },
-                      { id: 'prior', label: 'পুরাতন হিসাব (১২ মার্চ পূর্বে)' },
-                      { id: 'since_12_march', label: 'নতুন হিসাব (১২ মার্চ পরে)' }
+                      { id: 'all', label: periodLabels.allTitle },
+                      { id: 'prior', label: periodLabels.priorTitle },
+                      { id: 'since_12_march', label: periodLabels.sinceTitle }
                     ].map((p) => {
                       const isSel = selectedPeriod === p.id;
                       return (
                         <button
                           key={p.id}
+                          type="button"
                           onClick={() => {
                             setSelectedPeriod(p.id as any);
                             setIsMobileMenuOpen(false);
                           }}
-                          className={`w-full text-left p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                          className={`w-full text-left px-3 py-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border ${
                             isSel 
-                              ? 'bg-natural-gold border-natural-gold text-natural-green shadow-xs' 
-                              : 'bg-white border-natural-green/10 text-natural-green hover:bg-natural-warm'
+                              ? 'bg-[#C6933A]/20 border-[#C6933A] text-[#F2C97D] font-bold' 
+                              : 'bg-[#132645] border-[#223B63] text-slate-300 hover:bg-[#183056]'
                           }`}
                         >
-                          <span className="text-[11px] leading-tight">{p.label}</span>
+                          {p.label}
                         </button>
                       );
                     })}
                   </div>
                 </div>
-
-
-
               </div>
 
-              <div className="border-t border-natural-green/10 pt-4 text-[10px] text-natural-green/60 text-center font-medium">
-                <p>© অ:ছৈ: শামশুল হুদা(রা:) স্মৃতি সংসদ</p>
+              {/* Drawer Sticky Bottom Footer */}
+              <div className="p-3.5 border-t border-[#1E355A] bg-[#0B1930] space-y-3 shrink-0">
+                <div className="rounded-lg border border-[#263E65] bg-[#132645] px-3 py-2 flex items-center justify-between text-xs">
+                  <span className="text-slate-300 font-medium">{language === 'en' ? 'Hand Cash' : 'হাতে নগদ'}</span>
+                  <span className="font-bold text-white font-mono tabular-nums">
+                    {formatBengaliCurrency(currentSummary.endingCash)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">
+                      {userRole === 'admin' 
+                        ? (language === 'en' ? 'Admin' : 'এডমিন প্যানেল')
+                        : (members.find(m => m.id === loggedInMemberId)?.name || 'সদস্য')}
+                    </p>
+                    <p className="text-[10px] text-[#7A90B2] truncate">
+                      {userRole === 'admin' ? 'সুপার অ্যাডমিন' : 'নিবন্ধিত সদস্য'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-8 h-8 rounded-lg bg-[#162C4E] hover:bg-red-950/60 border border-[#2B4670] text-slate-200 flex items-center justify-center cursor-pointer transition shrink-0"
+                    title={language === 'en' ? 'Logout' : 'লগআউট'}
+                  >
+                    <LogOut className="h-4 w-4 text-[#D8A24A]" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        <main className="flex-1 min-w-0 pb-20 lg:pb-0">
+        <main className="flex-1 min-w-0 pb-20 lg:pb-4">
 
-          {/* Mobile responsive Quick Information header showing currently filtered ledger date */}
-          <div className="lg:hidden bg-natural-green py-3.5 px-4 rounded-xl mb-4 text-natural-cream text-xs flex items-center justify-between shadow-sm border-b-2 border-natural-gold">
-            <span className="font-semibold text-natural-gold">
-              নির্বাচিত সময়কাল: {toBanglaNumber(selectedPeriod === 'all' ? 'যৌথ (সব)' : selectedPeriod === 'prior' ? 'পুরাতন' : '১২ মার্চ ২০২৫ পর')}
-            </span>
-            <span className="font-medium bg-natural-cream/10 py-1 px-2.5 rounded font-mono text-[10px]">
-              হাতে নগদ: {formatBengaliCurrency(currentSummary.endingCash)}
-            </span>
+          {/* Mobile responsive Quick Information bar */}
+          <div className="print-hide md:hidden bg-[#0F213E] py-2 px-3.5 rounded-xl mb-4 text-white text-xs flex items-center justify-between gap-2 shadow-sm border border-[#243D66]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-semibold text-[#D8A24A] truncate">
+                  সময়কাল: {toBanglaNumber(formatPeriodLabel(selectedPeriod, periodLabels, 'short'))}
+                </span>
+                {userRole === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={openPeriodEditor}
+                    className="p-1 rounded bg-[#162C4E] hover:bg-[#1E3963] border border-[#C6933A]/40 text-[#F2C97D] shrink-0 cursor-pointer"
+                    title="সময়কাল নাম এডিট করুন"
+                  >
+                    <Edit className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              <span className="font-bold font-mono text-[11px] text-white tabular-nums block mt-0.5">
+                হাতে নগদ: {formatBengaliCurrency(currentSummary.endingCash)}
+              </span>
+            </div>
+            {userRole === 'admin' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('dashboard');
+                  setIsMobileMenuOpen(false);
+                  setQuickPostSignal(s => s + 1);
+                }}
+                className="flex items-center gap-1 min-h-[36px] px-3 py-1.5 rounded-lg bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] font-extrabold text-[11px] shrink-0 cursor-pointer shadow-xs"
+              >
+                <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+                <span>{language === 'en' ? 'Post' : 'পোস্টিং'}</span>
+              </button>
+            )}
           </div>
           {/* Dynamic Tab switching */}
           {activeTab === 'dashboard' && (
@@ -1590,14 +1825,19 @@ export default function App() {
               loans={loans}
               incomes={incomes}
               expenses={expenses}
+              bankTransactions={bankTransactions}
               selectedPeriod={selectedPeriod}
+              periodLabels={periodLabels}
+              onOpenEditPeriods={userRole === 'admin' ? openPeriodEditor : undefined}
               onPeriodChange={setSelectedPeriod}
+              onNavigateTab={setActiveTab}
               onNavigateToReports={handleNavigateToReports}
               onAddDeposit={handleAddDeposit}
               onAddLoan={handleAddLoan}
               onAddIncome={handleAddIncome}
               onAddExpense={handleAddExpense}
               onAddBankTransaction={handleAddBankTransaction}
+              quickPostSignal={quickPostSignal}
             />
           )}
 
@@ -1617,6 +1857,7 @@ export default function App() {
               onUpdateDeposit={handleUpdateDeposit}
               onDeleteDeposit={handleDeleteDeposit}
               selectedPeriod={selectedPeriod}
+              periodLabels={periodLabels}
               setActiveTab={setActiveTab} // also pass setActiveTab in case we need navigation
               userRole={userRole}
             />
@@ -1630,6 +1871,7 @@ export default function App() {
               onUpdateLoan={handleUpdateLoan}
               onDeleteLoan={handleDeleteLoan}
               selectedPeriod={selectedPeriod}
+              periodLabels={periodLabels}
               userRole={userRole}
             />
           )}
@@ -1646,6 +1888,7 @@ export default function App() {
               onUpdateExpense={handleUpdateExpense}
               onDeleteExpense={handleDeleteExpense}
               selectedPeriod={selectedPeriod}
+              periodLabels={periodLabels}
               userRole={userRole}
             />
           )}
@@ -1656,6 +1899,7 @@ export default function App() {
               incomes={incomes}
               onAddBankTransaction={handleAddBankTransaction}
               selectedPeriod={selectedPeriod}
+              periodLabels={periodLabels}
               userRole={userRole}
             />
           )}
@@ -1669,6 +1913,41 @@ export default function App() {
               expenses={expenses}
               bankTransactions={bankTransactions}
               defaultTab={reportsCategoryTab}
+              periodLabels={periodLabels}
+            />
+          )}
+
+          {activeTab === 'data_manager' && (
+            <DataManager
+              members={members}
+              deposits={deposits}
+              loans={loans}
+              incomes={incomes}
+              expenses={expenses}
+              bankTransactions={bankTransactions}
+              selectedPeriod={selectedPeriod}
+              periodLabels={periodLabels}
+              userRole={userRole}
+              language={language}
+              onAddMember={handleAddMember}
+              onUpdateMember={handleUpdateMember}
+              onDeleteMember={handleDeleteMemberDirectly}
+              onAddDeposit={handleAddDeposit}
+              onUpdateDeposit={handleUpdateDeposit}
+              onDeleteDeposit={handleDeleteDeposit}
+              onAddLoan={handleAddLoan}
+              onUpdateLoan={handleUpdateLoan}
+              onDeleteLoan={handleDeleteLoan}
+              onAddIncome={handleAddIncome}
+              onUpdateIncome={handleUpdateIncome}
+              onDeleteIncome={handleDeleteIncome}
+              onAddExpense={handleAddExpense}
+              onUpdateExpense={handleUpdateExpense}
+              onDeleteExpense={handleDeleteExpense}
+              onAddBankTransaction={handleAddBankTransaction}
+              onUpdateBankTransaction={handleUpdateBankTransaction}
+              onDeleteBankTransaction={handleDeleteBankTransaction}
+              onOpenBackupSettings={() => setActiveTab('settings')}
             />
           )}
 
@@ -1690,9 +1969,9 @@ export default function App() {
                 </div>
 
                 {/* Language Selector Box */}
-                <div className="bg-white rounded-3xl p-6 shadow-sm border border-natural-green/10 space-y-4 text-xs font-semibold">
-                  <h3 className="font-extrabold text-stone-900 text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100 text-emerald-850">
-                    <Languages className="h-4.5 w-4.5 text-emerald-800 shrink-0" />
+                <div className="bg-white rounded-3xl p-6 shadow-sm border border-[#E2E7F0] space-y-4 text-xs font-semibold">
+                  <h3 className="font-extrabold text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100 text-[#0F213E]">
+                    <Languages className="h-4.5 w-4.5 text-[#C6933A] shrink-0" />
                     <span>{language === 'en' ? 'Language Setting' : 'ভাষা নির্ধারণ (Language)'}</span>
                   </h3>
                   <p className="text-[10.5px] text-stone-500 font-medium leading-relaxed font-sans">
@@ -1706,8 +1985,8 @@ export default function App() {
                       onClick={() => handleUpdateLanguage('bn')}
                       className={`py-3 px-4 rounded-xl border text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                         language === 'bn' 
-                          ? 'bg-natural-green text-white border-natural-green shadow' 
-                          : 'bg-white text-natural-green border-stone-200 hover:bg-stone-50'
+                          ? 'bg-[#0F213E] text-white border-[#0F213E] shadow' 
+                          : 'bg-white text-[#0F213E] border-stone-200 hover:bg-stone-50'
                       }`}
                     >
                       🇧🇩 <span>বাংলা</span>
@@ -1717,8 +1996,8 @@ export default function App() {
                       onClick={() => handleUpdateLanguage('en')}
                       className={`py-3 px-4 rounded-xl border text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                         language === 'en' 
-                          ? 'bg-natural-green text-white border-natural-green shadow' 
-                          : 'bg-white text-natural-green border-stone-200 hover:bg-stone-50'
+                          ? 'bg-[#0F213E] text-white border-[#0F213E] shadow' 
+                          : 'bg-white text-[#0F213E] border-stone-200 hover:bg-stone-50'
                       }`}
                     >
                       🇺🇸 <span>English</span>
@@ -1728,7 +2007,7 @@ export default function App() {
 
                 {/* System Version info */}
                 <div className="text-center py-4 bg-white/60 border border-stone-200/60 rounded-3xl p-5 text-[11px] text-stone-500 font-bold max-w-md mx-auto space-y-1.5 shadow-xs leading-normal">
-                  <p className="text-emerald-850 font-black">
+                  <p className="text-[#0F213E] font-black">
                     {language === 'en' ? 'Smriti Sangsad Management System' : 'স্মৃতি সংসদ ম্যানেজমেন্ট সিস্টেম'}
                   </p>
                   <p className="text-[10px] text-stone-400 font-medium font-mono">v1.2.0 (Stable Build)</p>
@@ -1738,11 +2017,11 @@ export default function App() {
               <div className="space-y-6 animate-in fade-in duration-300">
                 
                 {/* Settings Header Title */}
-                <div className="bg-white rounded-3xl p-6 shadow-sm border border-natural-green/10">
+                <div className="bg-white rounded-3xl p-6 shadow-sm border border-[#E2E7F0]">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <h2 className="text-sm md:text-md lg:text-lg font-extrabold text-stone-900 flex items-center gap-2">
-                        <Settings className="h-6 w-6 text-natural-gold" />
+                        <Settings className="h-6 w-6 text-[#C6933A]" />
                         <span>{language === 'en' ? 'System Settings & Data Control' : 'অ্যাপ সেটিংস ও নিয়ন্ত্রণ প্যানেল ⚙️'}</span>
                       </h2>
                       <p className="text-[11px] text-stone-500 font-medium leading-relaxed">
@@ -1767,43 +2046,47 @@ export default function App() {
                   <div className="lg:col-span-1 space-y-6">
 
                     {/* Security & Credentials Manager (Admin & User Password Edit) */}
-                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-emerald-500/10 space-y-4">
-                      <h3 className="font-extrabold text-stone-900 text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100 text-emerald-850">
-                        <ShieldCheck className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
+                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#E2E7F0] space-y-4">
+                      <h3 className="font-extrabold text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100 text-[#0F213E]">
+                        <ShieldCheck className="h-4.5 w-4.5 text-[#C6933A] shrink-0" />
                         <span>{language === 'en' ? 'Manage Credentials & Passwords' : '🛡️ লগইন আইডি ও পাসওয়ার্ড পরিবর্তন'}</span>
                       </h3>
                       
                       {/* Section 1: Admin username & password edit (ONLY visible if logged in as admin) */}
                       {userRole === 'admin' ? (
-                        <div className="space-y-3 bg-stone-50 p-3.5 rounded-2xl border border-stone-150">
+                        <div className="space-y-3 bg-stone-50 p-3.5 rounded-2xl border border-stone-200">
                           <span className="text-[11px] font-black text-stone-900 flex items-center gap-1">
                             <span>🔑 এডমিন আইডি ও পাসওয়ার্ড</span>
                           </span>
                           
                           <div className="space-y-2.5 text-xs">
                             <div>
-                              <label className="block text-stone-605 font-bold mb-1">এডমিন আইডি:</label>
+                              <label className="block text-stone-600 font-bold mb-1">এডমিন আইডি:</label>
                               <input
                                 type="text"
                                 value={adminUsername}
                                 onChange={(e) => setAdminUsername(e.target.value)}
-                                className="w-full text-xs p-2 rounded-lg border border-stone-300 font-bold bg-white text-stone-900 focus:ring-1 focus:ring-emerald-700 outline-none"
+                                className="w-full text-xs p-2 rounded-lg border border-stone-300 font-bold bg-white text-stone-900 focus:ring-1 focus:ring-[#C6933A] outline-none"
                               />
                             </div>
                             <div>
-                              <label className="block text-stone-605 font-bold mb-1">নতুন এডমিন পাসওয়ার্ড:</label>
+                              <label className="block text-stone-600 font-bold mb-1">নতুন এডমিন পাসওয়ার্ড:</label>
                               <input
                                 type="text"
                                 value={adminPassword}
                                 onChange={(e) => setAdminPassword(e.target.value)}
-                                className="w-full text-xs p-2 rounded-lg border border-stone-300 font-bold bg-white text-stone-900 focus:ring-1 focus:ring-emerald-700 outline-none"
+                                className="w-full text-xs p-2 rounded-lg border border-stone-300 font-bold bg-white text-stone-900 focus:ring-1 focus:ring-[#C6933A] outline-none"
                               />
                             </div>
                             <button
                               type="button"
                               onClick={() => {
                                 if (!adminUsername.trim() || !adminPassword.trim()) {
-                                  alert('ইউজারনেম বা পাসওয়ার্ড খালি রাখা যাবে না!');
+                                  setSettingsFeedback({
+                                    type: 'error',
+                                    text: 'ইউজারনেম বা পাসওয়ার্ড খালি রাখা যাবে না!'
+                                  });
+                                  setTimeout(() => setSettingsFeedback(null), 3500);
                                   return;
                                 }
                                 localStorage.setItem('sh_admin_username', adminUsername.trim());
@@ -1814,7 +2097,7 @@ export default function App() {
                                 });
                                 setTimeout(() => setSettingsFeedback(null), 3000);
                               }}
-                              className="w-full py-2 bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold rounded-xl active:scale-95 transition cursor-pointer"
+                              className="w-full py-2.5 bg-[#0F213E] hover:bg-[#162C4E] text-white text-[11px] font-bold rounded-xl active:scale-95 transition cursor-pointer"
                             >
                               এডমিন পাসওয়ার্ড পরিবর্তন নিশ্চিত করুন 💾
                             </button>
@@ -1823,7 +2106,7 @@ export default function App() {
                       ) : null}
 
                       {/* Section 2: Member Password change */}
-                      <div className="space-y-3 bg-amber-400/5 p-3.5 rounded-2xl border border-amber-450/20">
+                      <div className="space-y-3 bg-amber-400/5 p-3.5 rounded-2xl border border-amber-400/25">
                         <span className="text-[11px] font-black text-amber-900 flex items-center gap-1">
                           <span>👤 সদস্য লগইন অ্যাক্সেস প্যানেল</span>
                         </span>
@@ -1832,7 +2115,7 @@ export default function App() {
                           // Admin mode: can select any member and change their password/mobile
                           <div className="space-y-3 text-xs">
                             <div>
-                              <label className="block text-stone-605 font-bold mb-1">সদস্য নির্বাচন করুন:</label>
+                              <label className="block text-stone-600 font-bold mb-1">সদস্য নির্বাচন করুন:</label>
                               <select
                                 value={selectedMemberForPassEdit}
                                 onChange={(e) => {
@@ -1858,21 +2141,21 @@ export default function App() {
                             </div>
 
                             {selectedMemberToEdit && (
-                              <div className="space-y-2.5 bg-white p-2.5 rounded-xl border border-stone-150">
+                              <div className="space-y-2.5 bg-white p-2.5 rounded-xl border border-stone-200">
                                 <div>
                                   <div className="text-[10px] text-stone-500 font-bold leading-normal mb-1">
                                     নাম: <span className="text-stone-950 font-black">{selectedMemberToEdit.name}</span> | আইডি: <span className="text-amber-800 font-black">{selectedMemberToEdit.id}</span>
                                   </div>
-                                  <label className="block text-stone-605 font-bold mb-1">মোবাইল নাম্বার পরিবর্তন:</label>
+                                  <label className="block text-stone-600 font-bold mb-1">মোবাইল নাম্বার পরিবর্তন:</label>
                                   <input
                                     type="text"
                                     value={editedMemberUsername}
                                     onChange={(e) => setEditedMemberUsername(e.target.value)}
-                                    className="w-full p-2 rounded-lg border border-stone-250 font-bold text-stone-850"
+                                    className="w-full p-2 rounded-lg border border-stone-300 font-bold text-stone-800"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-stone-650 font-bold mb-1">গোপন পাসওয়ার্ড পরিবর্তন:</label>
+                                  <label className="block text-stone-600 font-bold mb-1">গোপন পাসওয়ার্ড পরিবর্তন:</label>
                                   <input
                                     type="text"
                                     placeholder="উদাঃ 1234 বা যেকোনো পাসওয়ার্ড"
@@ -1903,7 +2186,7 @@ export default function App() {
                                     setEditedMemberUsername('');
                                     setTimeout(() => setSettingsFeedback(null), 3500);
                                   }}
-                                  className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 text-[11px] font-black rounded-lg active:scale-95 transition cursor-pointer"
+                                  className="w-full py-2 bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] text-[11px] font-black rounded-lg active:scale-95 transition cursor-pointer"
                                 >
                                   সদস্য লগইন তথ্য পরিবর্তন করুন 💾
                                 </button>
@@ -1918,7 +2201,7 @@ export default function App() {
                                 আপনার নাম: <span className="text-stone-900 font-black">{loggedInMember.name}</span> | ডিজিটাল আইডি: <span className="text-emerald-700 font-extrabold bg-emerald-50 px-1.5 py-0.5 rounded font-mono">{getDigitalIdForMember(loggedInMember)}</span> | সদস্য আইডি: <span className="text-amber-800 font-black font-sans">{toBanglaNumber(loggedInMember.id)}</span>
                               </div>
                               <div>
-                                <label className="block text-stone-605 font-bold mb-1">আপনার নতুন গোপন পাসওয়ার্ড সেট করুন:</label>
+                                <label className="block text-stone-600 font-bold mb-1">আপনার নতুন গোপন পাসওয়ার্ড সেট করুন:</label>
                                 <input
                                   type="text"
                                   placeholder="নতুন গোপন পাসওয়ার্ড দিন"
@@ -1931,7 +2214,11 @@ export default function App() {
                                 type="button"
                                 onClick={async () => {
                                   if (!editedMemberPass.trim()) {
-                                    alert('অনুগ্রহ করে একটি পাসওয়ার্ড প্রবেশ করান!');
+                                    setSettingsFeedback({
+                                      type: 'error',
+                                      text: 'অনুগ্রহ করে একটি পাসওয়ার্ড প্রবেশ করান!'
+                                    });
+                                    setTimeout(() => setSettingsFeedback(null), 3500);
                                     return;
                                   }
                                   const updated = { ...loggedInMember, password: editedMemberPass.trim() };
@@ -1944,7 +2231,7 @@ export default function App() {
                                   setEditedMemberPass('');
                                   setTimeout(() => setSettingsFeedback(null), 3000);
                                 }}
-                                className="w-full py-2 bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold rounded-lg active:scale-95 transition cursor-pointer"
+                                className="w-full py-2 bg-[#0F213E] hover:bg-[#162C4E] text-white text-[11px] font-bold rounded-lg active:scale-95 transition cursor-pointer"
                               >
                                 পাসওয়ার্ড পরিবর্তন করুন 💾
                               </button>
@@ -1956,6 +2243,34 @@ export default function App() {
                       </div>
                     </div>
                     
+                    {/* Custom Period Names Box */}
+                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#E2E7F0] space-y-3.5">
+                      <div className="flex items-center justify-between pb-2.5 border-b border-stone-100">
+                        <h3 className="font-extrabold text-[#0F213E] text-xs flex items-center gap-2">
+                          <Calendar className="h-4.5 w-4.5 text-[#C6933A] shrink-0" />
+                          <span>সময়কাল নাম ও বিবরণ (১২ মার্চ আগে / পরে)</span>
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={openPeriodEditor}
+                          className="py-1.5 px-3 rounded-lg bg-[#0F213E] hover:bg-[#1A3561] text-[#F2C97D] text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <Edit className="h-3.5 w-3.5" />
+                          <span>নাম এডিট করুন</span>
+                        </button>
+                      </div>
+                      <div className="space-y-2 text-[11px] text-slate-700">
+                        <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200">
+                          <span className="text-[10px] font-bold text-slate-400 block">১ম সময়কাল (১২ মার্চ আগে):</span>
+                          <span className="font-extrabold text-[#0F213E] block">{periodLabels.priorTitle}</span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[#FDF8EC] border border-[#C6933A]/30">
+                          <span className="text-[10px] font-bold text-[#8C6219] block">২য় সময়কাল (১২ মার্চ পরে):</span>
+                          <span className="font-extrabold text-[#0F213E] block">{periodLabels.sinceTitle}</span>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Language Selector Box */}
                     <div className="bg-white rounded-3xl p-5 shadow-sm border border-natural-green/10 space-y-3.5">
                       <h3 className="font-extrabold text-stone-900 text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100">
@@ -2006,7 +2321,7 @@ export default function App() {
                       </p>
 
                       {/* Method A: Text Code copy-paste (EASIEST & GUARANTEED on iOS/Android Safari & Chrome!) */}
-                      <div className="bg-amber-400/5 p-3.5 rounded-2xl border border-amber-450/20 space-y-3">
+                      <div className="bg-amber-400/5 p-3.5 rounded-2xl border border-amber-400/25 space-y-3">
                         <span className="text-[11px] font-black text-amber-900 flex items-center gap-1">
                           <span>🚀 পদ্ধতি ১: কোড দিয়ে ডিরেক্ট সিঙ্ক</span>
                           <span className="bg-amber-400/20 text-amber-800 text-[8px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide">মোবাইলে শতভাগ কার্যকরী ও নিরাপদ</span>
@@ -2019,7 +2334,7 @@ export default function App() {
                               type="button"
                               onClick={handleCopyBackupCode}
                               className={`w-full py-2 px-3 text-[10.5px] font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                                copiedCode ? 'bg-emerald-600 text-white' : 'bg-stone-900 hover:bg-stone-850 text-white'
+                                copiedCode ? 'bg-emerald-600 text-white' : 'bg-stone-900 hover:bg-stone-800 text-white'
                               }`}
                             >
                               <Sparkles className="h-3.5 w-3.5" />
@@ -2037,7 +2352,7 @@ export default function App() {
                               value={inputTextCode}
                               onChange={(e) => setInputTextCode(e.target.value)}
                               placeholder="Clipboard থেকে কপি করা লম্বা কোডটি এখানে পেস্ট (Paste) করুন..."
-                              className="w-full p-2 text-[9.5px] font-mono rounded-xl border border-zinc-300 focus:outline-emerald-650 bg-stone-50 leading-normal"
+                              className="w-full p-2 text-[9.5px] font-mono rounded-xl border border-zinc-300 focus:outline-[#C6933A] bg-stone-50 leading-normal"
                             />
                             <button
                               type="button"
@@ -2060,7 +2375,7 @@ export default function App() {
                       {/* Method B: File Download / Upload */}
                       <div className="border border-stone-100 p-3.5 rounded-2xl space-y-3">
                         <span className="text-[11px] font-extrabold text-stone-800 flex items-center gap-1">
-                          <span>📂 পদ্ধতি ২: ব্যাকআপ ফাইল ফাইল (.json)</span>
+                          <span>📂 পদ্ধতি ২: ব্যাকআপ ফাইল (.json)</span>
                         </span>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2070,9 +2385,9 @@ export default function App() {
                             <button
                               type="button"
                               onClick={handleBackupData}
-                              className="w-full py-2.5 px-3 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-[10.5px] rounded-xl transition duration-150 cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                              className="w-full py-2.5 px-3 bg-[#0F213E] hover:bg-[#162C4E] active:scale-95 text-white font-extrabold text-[10.5px] rounded-xl transition duration-150 cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
                             >
-                              <Download className="h-3.5 w-3.5" />
+                              <Download className="h-3.5 w-3.5 text-[#D8A24A]" />
                               <span>{language === 'en' ? 'Download Backup File 📥' : 'ব্যাকআপ ফাইল নামান 📥'}</span>
                             </button>
                           </div>
@@ -2111,11 +2426,11 @@ export default function App() {
 
                     {/* Master Data Reset Control Center */}
                     <div className="bg-red-50/40 rounded-3xl p-6 shadow-sm border border-red-500/20 space-y-4">
-                      <h3 className="font-extrabold text-stone-900 text-sm flex items-center gap-2 pb-2.5 border-b border-red-100 text-red-800 font-sans">
+                      <h3 className="font-extrabold text-sm flex items-center gap-2 pb-2.5 border-b border-red-100 text-red-800 font-sans">
                         <ShieldAlert className="h-5 w-5 text-red-600 shrink-0" />
                         <span>{language === 'en' ? 'Master Data Reset Control' : 'মাস্টার ডাটা রিসেট ও রি-সেট কন্ট্রোল ⚙️'}</span>
                       </h3>
-                      <p className="text-[11px] text-stone-750 font-semibold leading-relaxed font-sans">
+                      <p className="text-[11px] text-stone-700 font-semibold leading-relaxed font-sans">
                         {language === 'en' 
                           ? 'Wipe out or reset all records. Warning: This action cannot be reversed! Please download a backup code first.' 
                           : 'সমিতির সকল তথ্য রিসেট বা সম্পূর্ণ মুছে ফেলার লাইভ কন্ট্রোল প্যানেল। এই অপশন ব্যবহারের পূর্বে অনুগ্রহ করে উপরের অংশ থেকে একটি চিরস্থায়ী ব্যাকআপ ফাইল বা কোড সংরক্ষণ করে রাখুন।'}
@@ -2151,7 +2466,7 @@ export default function App() {
                         </button>
                       </div>
 
-                      <div className="bg-white border border-red-150 p-3 rounded-2xl text-[9.5px] text-red-800 font-extrabold leading-relaxed flex items-start gap-1.5 font-sans">
+                      <div className="bg-white border border-red-200 p-3 rounded-2xl text-[9.5px] text-red-800 font-extrabold leading-relaxed flex items-start gap-1.5 font-sans">
                         <span className="text-sm shrink-0">⚠️</span>
                         <span>
                           {language === 'en' 
@@ -2162,9 +2477,9 @@ export default function App() {
                     </div>
 
                     {/* Association Logo Uploader Widget */}
-                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-emerald-500/10 space-y-4">
-                      <h3 className="font-extrabold text-stone-900 text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100 text-emerald-850">
-                        <ImageIcon className="h-4.5 w-4.5 text-emerald-600 shrink-0" />
+                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#E2E7F0] space-y-4">
+                      <h3 className="font-extrabold text-xs flex items-center gap-2 pb-2.5 border-b border-stone-100 text-[#0F213E]">
+                        <ImageIcon className="h-4.5 w-4.5 text-[#C6933A] shrink-0" />
                         <span>{language === 'en' ? 'Association Brand Logo' : '🖼️ সংসদের কাস্টম লোগো পরিবর্তন'}</span>
                       </h3>
                       
@@ -2173,7 +2488,7 @@ export default function App() {
                           <img 
                             src={logoUrl} 
                             alt="Preview Logo" 
-                            className="w-24 h-24 rounded-full object-cover shadow-md border-2 border-natural-gold"
+                            className="w-24 h-24 rounded-full object-cover shadow-md border-2 border-[#C6933A]"
                             referrerPolicy="no-referrer"
                           />
                           <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-bold">
@@ -2189,14 +2504,14 @@ export default function App() {
                           </p>
 
                           <div className="flex items-center justify-center gap-2">
-                            <label className="flex items-center gap-1.5 py-2 px-4 rounded-xl bg-emerald-850 hover:bg-emerald-950 active:scale-95 transition-all text-white text-[11px] font-bold cursor-pointer shadow-sm">
-                              <Upload className="h-3.5 w-3.5 shrink-0" />
+                            <label className="flex items-center gap-1.5 py-2 px-4 rounded-xl bg-[#0F213E] hover:bg-[#162C4E] active:scale-95 transition-all text-white text-[11px] font-bold cursor-pointer shadow-sm">
+                              <Upload className="h-3.5 w-3.5 shrink-0 text-[#D8A24A]" />
                               <span>{language === 'en' ? 'Upload Image' : 'ছবি আপলোড করুন 📁'}</span>
                               <input 
                                 type="file" 
                                 accept="image/*" 
                                 onChange={handleLogoUpload} 
-                                className="hidden" 
+                                className="hidden"
                               />
                             </label>
 
@@ -2220,17 +2535,26 @@ export default function App() {
                   <div className="lg:col-span-2 space-y-6">
                     
                     {/* Database Registry Panel */}
-                    <div className="bg-white rounded-3xl p-5 md:p-6 shadow-sm border border-natural-green/10 space-y-4">
+                    <div className="bg-white rounded-3xl p-4 sm:p-5 md:p-6 shadow-sm border border-[#E2E7F0] space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-100">
                         <div className="flex items-center gap-2">
-                          <Database className="h-4.5 w-4.5 text-emerald-800" />
-                          <h3 className="font-extrabold text-stone-900 text-xs md:text-sm">
+                          <Database className="h-4.5 w-4.5 text-[#0F213E]" />
+                          <h3 className="font-extrabold text-[#0F213E] text-xs md:text-sm">
                             {language === 'en' ? 'Database Registry Lists' : 'লাইভ ডাটাবেজ রেজিস্ট্রি ও তথ্য সংশোধন'}
                           </h3>
                         </div>
-                        <span className="text-[10px] bg-natural-gold/15 text-natural-green font-bold py-1 px-2.5 rounded-md">
-                          {language === 'en' ? 'Live Editor Mode' : 'লাইভ ডাটা এডিটর'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('data_manager')}
+                            className="text-[11px] bg-[#0F213E] hover:bg-[#1A3561] text-[#D8A24A] font-extrabold py-1.5 px-3 rounded-lg transition cursor-pointer"
+                          >
+                            {language === 'en' ? 'Open Master Editor ↗' : 'সকল তথ্য ব্যবস্থাপনা মেনু খুলুন ↗'}
+                          </button>
+                          <span className="text-[10px] bg-[#FDF8EC] text-[#0F213E] border border-[#C6933A]/40 font-bold py-1 px-2.5 rounded-md">
+                            {language === 'en' ? 'Live Editor Mode' : 'লাইভ ডাটা এডিটর'}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Notification Banner */}
@@ -2240,17 +2564,17 @@ export default function App() {
                             ? 'bg-emerald-50 border-emerald-200 text-emerald-800' 
                             : 'bg-red-50 border-red-200 text-red-800'
                         }`}>
-                          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" />
+                          <ShieldCheck className="h-4 w-4 shrink-0" />
                           <span className="flex-1 text-left">{settingsFeedback.text}</span>
                         </div>
                       )}
 
                       {/* Database Category Selection Pills */}
-                      <div className="flex flex-wrap gap-1.5 md:gap-2">
+                      <div className="flex overflow-x-auto flex-nowrap no-scrollbar gap-1.5 md:gap-2 pb-1">
                         {[
                           { id: 'members', label: language === 'en' ? 'Members' : 'সদস্য খতিয়ান', count: members.length, icon: Users },
                           { id: 'deposits', label: language === 'en' ? 'Deposits' : 'আমানত সংগ্রহ', count: deposits.length, icon: Wallet },
-                          { id: 'loans', label: language === 'en' ? 'Loans' : 'ধার/ঋণ হিসাব', count: loans.length, icon: Coins },
+                          { id: 'loans', label: language === 'en' ? 'One-Time Loans' : 'এককালীন ঋণ হিসাব', count: loans.length, icon: Coins },
                           { id: 'transactions', label: language === 'en' ? 'Expenses/Incomes' : 'আয় ও ব্যয় পোস্টিং', count: incomes.length + expenses.length, icon: ArrowDownUp },
                           { id: 'bank', label: language === 'en' ? 'Bank Ledger' : 'ব্যাংক হিসাব', count: bankTransactions.length, icon: Building2 }
                         ].map((pill) => {
@@ -2264,15 +2588,15 @@ export default function App() {
                                 setManagedCategory(pill.id as any);
                                 setSettingsSearchText('');
                               }}
-                              className={`py-1.5 px-2.5 rounded-xl border text-[10px] md:text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer select-none ${
+                              className={`min-h-[38px] py-1.5 px-3 rounded-xl border text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap shrink-0 ${
                                 isSelectedCategory 
-                                  ? 'bg-natural-green border-natural-green text-white shadow' 
-                                  : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-750'
+                                  ? 'bg-[#0F213E] border-[#0F213E] text-white shadow' 
+                                  : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-700'
                               }`}
                             >
                               <IconComponent className="h-3.5 w-3.5" />
                               <span>{pill.label}</span>
-                              <span className={`text-[8.5px] py-0.5 px-1.5 rounded-full ${isSelectedCategory ? 'bg-natural-gold text-stone-900' : 'bg-stone-205 text-stone-605'}`}>
+                              <span className={`text-[9px] py-0.5 px-1.5 rounded-full ${isSelectedCategory ? 'bg-[#C6933A] text-[#0F213E]' : 'bg-stone-200 text-stone-600'}`}>
                                 {toBanglaNumber(pill.count)}
                               </span>
                             </button>
@@ -2359,745 +2683,930 @@ export default function App() {
                             <tbody className="divide-y divide-stone-200">
                               {getFilteredItems().length > 0 ? (
                                 getFilteredItems().map((item: any) => {
-                                  return (
-                                    <tr key={item.id} className="hover:bg-white text-stone-850 font-semibold text-[10.5px] leading-tight select-none">
-                                      {managedCategory === 'members' && (
-                                        <>
-                                          <td className="py-2 px-3 font-mono font-bold text-natural-green border-r border-stone-200">{item.id}</td>
-                                          <td className="py-2 px-3 text-stone-900 border-r border-stone-200 font-extrabold">{item.name}</td>
-                                          <td className="py-2 px-3 border-r border-stone-200 font-mono text-stone-650">{item.mobile || '—'}</td>
-                                        </>
-                                      )}
+                                    return (
+                                      <tr key={item.id} className="hover:bg-white text-stone-800 font-semibold text-[10.5px] leading-tight select-none">
+                                        {managedCategory === 'members' && (
+                                          <>
+                                            <td className="py-2 px-3 font-mono font-bold text-[#0F213E] border-r border-stone-200">{item.id}</td>
+                                            <td className="py-2 px-3 text-stone-900 border-r border-stone-200 font-extrabold">{item.name}</td>
+                                            <td className="py-2 px-3 border-r border-stone-200 font-mono text-stone-600">{item.mobile || '—'}</td>
+                                          </>
+                                        )}
 
-                                      {managedCategory === 'deposits' && (
-                                        <>
-                                          <td className="py-2 px-3 font-extrabold text-stone-900 border-r border-stone-200">
-                                            {members.find(m => m.id === item.memberId)?.name || (language === 'en' ? 'Unknown Member' : 'অজানা সদস্য')}
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
-                                            {formatBengaliCurrency(item.amount)}
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200">
-                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.type === 'deposit' ? 'bg-emerald-50 text-emerald-805 border border-emerald-200' : 'bg-red-50 text-red-750 border border-red-200'}`}>
-                                              {item.type === 'deposit' ? (language === 'en' ? 'Recv' : 'আদায়') : (language === 'en' ? 'Ret' : 'ফেরত')}
-                                            </span>
-                                          </td>
-                                          <td className="py-2 px-3 text-stone-600 border-r border-stone-200 text-[10px]">
-                                            <div className="font-mono">{item.date}</div>
-                                            <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note || '—'}</div>
-                                          </td>
-                                        </>
-                                      )}
+                                        {managedCategory === 'deposits' && (
+                                          <>
+                                            <td className="py-2 px-3 font-extrabold text-stone-900 border-r border-stone-200">
+                                              {members.find(m => m.id === item.memberId)?.name || (language === 'en' ? 'Unknown Member' : 'অজানা সদস্য')}
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
+                                              {formatBengaliCurrency(item.amount)}
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200">
+                                              <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.type === 'deposit' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                                                {item.type === 'deposit' ? (language === 'en' ? 'Recv' : 'জমা') : (language === 'en' ? 'Ret' : 'ফেরত')}
+                                              </span>
+                                            </td>
+                                            <td className="py-2 px-3 text-stone-600 border-r border-stone-200 text-[10px]">
+                                              <div className="font-mono">{item.date}</div>
+                                              <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note || '—'}</div>
+                                            </td>
+                                          </>
+                                        )}
 
-                                      {managedCategory === 'loans' && (
-                                        <>
-                                          <td className="py-2 px-3 font-extrabold text-stone-900 border-r border-stone-200">
-                                            {item.memberId ? members.find(m => m.id === item.memberId)?.name : item.borrowerName}
-                                            {item.memberId && <span className="bg-emerald-50 text-emerald-700 text-[7px] px-1 rounded ml-1 font-bold">সদস্য</span>}
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
-                                            {formatBengaliCurrency(item.amount)}
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200">
-                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.type === 'give' ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-blue-50 text-blue-800 border border-blue-150'}`}>
-                                              {item.type === 'give' ? (language === 'en' ? 'Given' : 'বিতরণ') : (language === 'en' ? 'Recv' : 'আদায়')}
-                                            </span>
-                                          </td>
-                                          <td className="py-2 px-3 text-stone-605 border-r border-stone-200 text-[10px]">
-                                            <div className="font-mono">{item.date}</div>
-                                            <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note || '—'}</div>
-                                          </td>
-                                        </>
-                                      )}
+                                        {managedCategory === 'loans' && (
+                                          <>
+                                            <td className="py-2 px-3 font-extrabold text-stone-900 border-r border-stone-200">
+                                              {item.memberId ? members.find(m => m.id === item.memberId)?.name : item.borrowerName}
+                                              {item.memberId && <span className="bg-emerald-50 text-emerald-700 text-[7px] px-1 rounded ml-1 font-bold">সদস্য</span>}
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
+                                              {formatBengaliCurrency(item.amount)}
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200">
+                                              <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.type === 'give' ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-blue-50 text-blue-800 border border-blue-200'}`}>
+                                                {item.type === 'give' ? (language === 'en' ? 'Given' : 'প্রদান') : (language === 'en' ? 'Paid' : 'ফেরত')}
+                                              </span>
+                                            </td>
+                                            <td className="py-2 px-3 text-stone-600 border-r border-stone-200 text-[10px]">
+                                              <div className="font-mono">{item.date}</div>
+                                              <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note || '—'}</div>
+                                            </td>
+                                          </>
+                                        )}
 
-                                      {managedCategory === 'transactions' && (
-                                        <>
-                                          <td className="py-2 px-3 border-r border-stone-200">
-                                            <div className="font-extrabold text-stone-900">{item.category}</div>
-                                            <div className="text-[9.5px] text-stone-550 truncate max-w-[120px]" title={item.note}>{item.note}</div>
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
-                                            {formatBengaliCurrency(item.amount)}
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200">
-                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.txType === 'income' ? 'bg-emerald-50 text-emerald-805 border border-emerald-200' : 'bg-red-50 text-red-750 border border-red-200'}`}>
-                                              {item.txType === 'income' ? (language === 'en' ? 'Income' : 'আয়') : (language === 'en' ? 'Expense' : 'ব্যয়')}
-                                            </span>
-                                          </td>
-                                          <td className="py-2 px-3 text-[10px] border-r border-stone-200 font-mono text-stone-600">
-                                            {item.date}
-                                          </td>
-                                        </>
-                                      )}
+                                        {managedCategory === 'transactions' && (
+                                          <>
+                                            <td className="py-2 px-3 border-r border-stone-200">
+                                              <div className="font-extrabold text-stone-900">{item.category}</div>
+                                              <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note}</div>
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
+                                              {formatBengaliCurrency(item.amount)}
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200">
+                                              <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${item.txType === 'income' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                                                {item.txType === 'income' ? (language === 'en' ? 'Income' : 'আয়') : (language === 'en' ? 'Expense' : 'ব্যয়')}
+                                              </span>
+                                            </td>
+                                            <td className="py-2 px-3 text-[10px] border-r border-stone-200 font-mono text-stone-600">
+                                              {item.date}
+                                            </td>
+                                          </>
+                                        )}
 
-                                      {managedCategory === 'bank' && (
-                                        <>
-                                          <td className="py-2 px-3 font-extrabold text-stone-900 border-r border-stone-200">{item.bankName}</td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
-                                            {formatBengaliCurrency(item.amount)}
-                                          </td>
-                                          <td className="py-2 px-3 text-center border-r border-stone-200">
-                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${
-                                              item.type === 'deposit'
-                                                ? 'bg-emerald-50 text-emerald-805 border border-emerald-200'
-                                                : item.type === 'profit'
-                                                ? 'bg-amber-50 text-amber-800 border border-amber-300'
-                                                : 'bg-red-50 text-red-700 border border-red-150'
-                                            }`}>
-                                              {item.type === 'deposit'
-                                                ? (language === 'en' ? 'Deposit' : 'জমা')
-                                                : item.type === 'profit'
-                                                ? (language === 'en' ? 'Profit' : 'লভ্যাংশ')
-                                                : (language === 'en' ? 'Withdraw' : 'উত্তোলন')}
-                                            </span>
-                                          </td>
-                                          <td className="py-2 px-3 text-stone-605 border-r border-stone-200 text-[10px]">
-                                            <div className="font-mono">{item.date}</div>
-                                            <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note || '—'}</div>
-                                          </td>
-                                        </>
-                                      )}
+                                        {managedCategory === 'bank' && (
+                                          <>
+                                            <td className="py-2 px-3 font-extrabold text-stone-900 border-r border-stone-200">{item.bankName}</td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200 font-mono font-bold">
+                                              {formatBengaliCurrency(item.amount)}
+                                            </td>
+                                            <td className="py-2 px-3 text-center border-r border-stone-200">
+                                              <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold ${
+                                                item.type === 'deposit'
+                                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                                  : item.type === 'profit'
+                                                  ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                                  : 'bg-red-50 text-red-700 border border-red-200'
+                                              }`}>
+                                                {item.type === 'deposit'
+                                                  ? (language === 'en' ? 'Deposit' : 'জমা')
+                                                  : item.type === 'profit'
+                                                  ? (language === 'en' ? 'Profit' : 'লভ্যাংশ')
+                                                  : (language === 'en' ? 'Withdraw' : 'উত্তোলন')}
+                                              </span>
+                                            </td>
+                                            <td className="py-2 px-3 text-stone-600 border-r border-stone-200 text-[10px]">
+                                              <div className="font-mono">{item.date}</div>
+                                              <div className="text-[9.5px] text-stone-500 truncate max-w-[120px]" title={item.note}>{item.note || '—'}</div>
+                                            </td>
+                                          </>
+                                        )}
 
-                                      {/* Action controller buttons */}
-                                      <td className="py-1 px-1 text-center">
-                                        <div className="flex items-center justify-center gap-1 font-bold">
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              const realCat = managedCategory === 'transactions' ? 'transactions' : managedCategory;
-                                              startEditing(realCat as any, item);
-                                            }}
-                                            className="p-1 rounded bg-stone-100 hover:bg-emerald-50 text-stone-450 hover:text-emerald-850 transition cursor-pointer"
-                                            title={language === 'en' ? 'Edit Record' : 'সম্পাদনা করুন'}
-                                          >
-                                            <Edit className="h-3.5 w-3.5" />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              let itemLabel = '';
-                                              if (managedCategory === 'members') {
-                                                itemLabel = item.name || item.id;
-                                              } else if (managedCategory === 'deposits') {
-                                                const mName = members.find(m => m.id === item.memberId)?.name || item.memberId;
-                                                itemLabel = `${mName} (${formatBengaliCurrency(item.amount)})`;
-                                              } else if (managedCategory === 'loans') {
-                                                const bName = item.borrowerName || members.find(m => m.id === item.memberId)?.name || item.id;
-                                                itemLabel = `${bName} (${formatBengaliCurrency(item.amount)})`;
-                                              } else if (managedCategory === 'transactions') {
-                                                itemLabel = `${item.category} (${formatBengaliCurrency(item.amount)})`;
-                                              } else if (managedCategory === 'bank') {
-                                                itemLabel = `${item.bankName} (${formatBengaliCurrency(item.amount)})`;
-                                              }
-                                              setDeleteConfirmItem({
-                                                category: managedCategory,
-                                                id: item.id,
-                                                label: itemLabel
-                                              });
-                                            }}
-                                            className="p-1 rounded bg-stone-100 hover:bg-red-100 text-stone-550 hover:text-red-700 transition cursor-pointer"
-                                            title={language === 'en' ? 'Delete Record' : 'মুছে ফেলুন'}
-                                          >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                          </button>
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  );
-                                })
-                              ) : (
-                                <tr>
-                                  <td colSpan={5} className="py-8 px-4 text-center text-stone-400 font-bold">
-                                    {language === 'en' ? 'No records matching query found.' : 'খোঁজকৃত তথ্যের সাথে মিলে যাওয়ার মতো তথ্য ডাটাবেজে নেই।'}
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
+                                        {/* Action controller buttons */}
+                                        <td className="py-1 px-1 text-center">
+                                          <div className="flex items-center justify-center gap-1 font-bold">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const realCat = managedCategory === 'transactions' ? 'transactions' : managedCategory;
+                                                startEditing(realCat as any, item);
+                                              }}
+                                              className="p-1.5 rounded bg-stone-100 hover:bg-emerald-50 text-stone-500 hover:text-emerald-800 transition cursor-pointer"
+                                              title={language === 'en' ? 'Edit Record' : 'সম্পাদনা করুন'}
+                                            >
+                                              <Edit className="h-3.5 w-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                let itemLabel = '';
+                                                if (managedCategory === 'members') {
+                                                  itemLabel = item.name || item.id;
+                                                } else if (managedCategory === 'deposits') {
+                                                  const mName = members.find(m => m.id === item.memberId)?.name || item.memberId;
+                                                  itemLabel = `${mName} (${formatBengaliCurrency(item.amount)})`;
+                                                } else if (managedCategory === 'loans') {
+                                                  const bName = item.borrowerName || members.find(m => m.id === item.memberId)?.name || item.id;
+                                                  itemLabel = `${bName} (${formatBengaliCurrency(item.amount)})`;
+                                                } else if (managedCategory === 'transactions') {
+                                                  itemLabel = `${item.category} (${formatBengaliCurrency(item.amount)})`;
+                                                } else if (managedCategory === 'bank') {
+                                                  itemLabel = `${item.bankName} (${formatBengaliCurrency(item.amount)})`;
+                                                }
+                                                setDeleteConfirmItem({
+                                                  category: managedCategory,
+                                                  id: item.id,
+                                                  label: itemLabel
+                                                });
+                                              }}
+                                              className="p-1.5 rounded bg-stone-100 hover:bg-red-100 text-stone-500 hover:text-red-700 transition cursor-pointer"
+                                              title={language === 'en' ? 'Delete Record' : 'মুছে ফেলুন'}
+                                            >
+                                              <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })
+                                ) : (
+                                  <tr>
+                                    <td colSpan={5} className="py-8 px-4 text-center text-stone-400 font-bold">
+                                      {language === 'en' ? 'No records matching query found.' : 'খোঁজকৃত তথ্যের সাথে মিলে যাওয়ার মতো তথ্য ডাটাবেজে নেই।'}
+                                    </td>
+                                  </tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
+
                       </div>
 
                     </div>
 
                   </div>
 
+                  {/* System Version info */}
+                  <div className="text-center py-4 bg-white/60 border border-stone-200/60 rounded-3xl p-5 text-[11px] text-stone-500 font-bold max-w-md mx-auto space-y-1.5 shadow-xs leading-normal">
+                    <p className="text-[#0F213E] font-black">
+                      {language === 'en' ? 'Smriti Sangsad Management System' : 'স্মৃতি সংসদ ম্যানেজমেন্ট সিস্টেম'}
+                    </p>
+                    <p className="text-[10px] text-stone-400 font-medium font-mono">v1.2.0 (Stable Build)</p>
+                  </div>
+                  
                 </div>
+            )}
 
-                {/* System Version info */}
-                <div className="text-center py-4 bg-white/60 border border-stone-200/60 rounded-3xl p-5 text-[11px] text-stone-500 font-bold max-w-md mx-auto space-y-1.5 shadow-xs leading-normal">
-                  <p className="text-emerald-850 font-black">
-                    {language === 'en' ? 'Smriti Sangsad Management System' : 'স্মৃতি সংসদ ম্যানেজমেন্ট সিস্টেম'}
-                  </p>
-                  <p className="text-[10px] text-stone-400 font-medium font-mono">v1.2.0 (Stable Build)</p>
+            {/* Edit Modal Overlay */}
+            {editingItem && (
+              <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-stone-950/40 backdrop-blur-xs">
+                <div className="fixed inset-0 cursor-pointer" onClick={() => setEditingItem(null)} />
+                <div className="relative bg-white rounded-3xl border border-stone-200 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 z-10 animate-in fade-in zoom-in-95 leading-normal">
+                  {/* Form header */}
+                  <div className="pb-3 border-b border-stone-200 flex items-center justify-between mb-4 select-none">
+                    <h3 className="font-extrabold text-stone-900 text-xs md:text-sm flex items-center gap-1.5">
+                      <Edit className="h-4 w-4 text-[#0F213E]" />
+                      <span>{language === 'en' ? 'Edit Fund Record' : 'তহবিল তথ্য সংশোধন ফরম ✏️'}</span>
+                    </h3>
+                    <button type="button" onClick={() => setEditingItem(null)} className="p-1.5 rounded hover:bg-stone-100 text-stone-400 hover:text-stone-700">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  
+                  {/* Dynamic form inputs based on editingItem.category */}
+                  <form onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveSettingsItem(editingItem.category, editingItem.id, editingItem.data);
+                  }} className="space-y-4 text-xs font-semibold text-stone-800">
+                    {editingItem.category === 'members' && (
+                      <>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Member Name:' : 'সদস্যের নাম:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.name || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, name: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Member Code:' : 'সদস্য কোড (উদা: S-25):'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.id || ''} 
+                            disabled
+                            className="w-full p-2.5 rounded-lg border border-stone-200 font-bold bg-stone-100 text-stone-500 cursor-not-allowed outline-none select-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Mobile Number:' : 'মোবাইল নাম্বার:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.mobile || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, mobile: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Custom Password:' : 'লগইন গোপন পাসওয়ার্ড:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.password || ''} 
+                            placeholder={language === 'en' ? 'Password default: Last 4 digits of phone' : 'ডিফল্ট পাসওয়ার্ড: মোবাইলের শেষ ৪ সংখ্যা বা ১২৩৪'}
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, password: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {editingItem.category === 'deposits' && (
+                      <>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Select Member:' : 'সংযুক্ত সদস্য খতিয়ান:'}</label>
+                          <select 
+                            value={editingItem.data.memberId || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, memberId: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                          >
+                            {members.map(m => (
+                              <option key={m.id} value={m.id}>{m.name} ({m.id})</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
+                          <input 
+                            type="number" 
+                            value={editingItem.data.amount || 0} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Deposit Type:' : 'লেনদেনের ধরণ (জমা / ফেরত):'}</label>
+                          <select 
+                            value={editingItem.data.type || 'deposit'} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, type: e.target.value as any } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                          >
+                            <option value="deposit">{language === 'en' ? 'Deposit' : 'সঞ্চয় জমা (Deposit)'}</option>
+                            <option value="return">{language === 'en' ? 'Return' : 'সঞ্চয় ফেরত (Return)'}</option>
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Account Period:' : 'সময়কাল ফিল্টার:'}</label>
+                            <select 
+                              value={editingItem.data.period || 'since_12_march'} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                            >
+                              <option value="prior">{periodLabels.priorTitle}</option>
+                              <option value="since_12_march">{periodLabels.sinceTitle}</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Post Date:' : 'তারিখ:'}</label>
+                            <input 
+                              type="text" 
+                              value={editingItem.data.date || ''} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                              required 
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Specific Description:' : 'মন্তব্য/মেমো:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.note || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {editingItem.category === 'loans' && (
+                      <>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Borrower Member:' : 'ঋণগ্রহীতা সদস্য:'}</label>
+                          <select 
+                            value={editingItem.data.memberId || ''} 
+                            onChange={(e) => {
+                              const selectedM = members.find(m => m.id === e.target.value);
+                              setEditingItem({ 
+                                ...editingItem, 
+                                data: { 
+                                  ...editingItem.data, 
+                                  memberId: e.target.value,
+                                  borrowerName: selectedM ? selectedM.name : editingItem.data.borrowerName
+                                } 
+                              });
+                            }}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                          >
+                            <option value="">{language === 'en' ? '-- Non-Member Borrower --' : '-- সাধারণ বাইরস্থ ঋণগ্রহীতা --'}</option>
+                            {members.map(m => (
+                              <option key={m.id} value={m.id}>{m.name} ({m.id})</option>
+                            ))}
+                          </select>
+                        </div>
+                        {!editingItem.data.memberId && (
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Borrower Name:' : 'ঋণগ্রহীতার নাম (বাইরে):'}</label>
+                            <input 
+                              type="text" 
+                              value={editingItem.data.borrowerName || ''} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, borrowerName: e.target.value } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                              required 
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
+                          <input 
+                            type="number" 
+                            value={editingItem.data.amount || 0} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Loan Type:' : 'লেনদেনের ধরণ:'}</label>
+                          <select 
+                            value={editingItem.data.type || 'give'} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, type: e.target.value as any } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                          >
+                            <option value="give">{language === 'en' ? 'One-Time Loan Given' : 'এককালীন ঋণ প্রদান (Give)'}</option>
+                            <option value="receive">{language === 'en' ? 'Loan Repayment' : 'এককালীন ঋণ ফেরত (Receive)'}</option>
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Account Period:' : 'সময়কাল:'}</label>
+                            <select 
+                              value={editingItem.data.period || 'since_12_march'} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                            >
+                              <option value="prior">{periodLabels.priorTitle}</option>
+                              <option value="since_12_march">{periodLabels.sinceTitle}</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Post Date:' : 'তারিখ:'}</label>
+                            <input 
+                              type="text" 
+                              value={editingItem.data.date || ''} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                              required 
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Specific Description:' : 'মন্তব্য/মেমো:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.note || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {editingItem.category === 'transactions' && (
+                      <>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Account Ledger Line:' : 'লেনদেনের খাত/ক্যাটাগরি:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.category || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, category: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
+                          <input 
+                            type="number" 
+                            value={editingItem.data.amount || 0} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Accounting Period:' : 'সময়কাল:'}</label>
+                            <select 
+                              value={editingItem.data.period || 'since_12_march'} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                            >
+                              <option value="prior">{periodLabels.priorTitle}</option>
+                              <option value="since_12_march">{periodLabels.sinceTitle}</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Date:' : 'তারিখ:'}</label>
+                            <input 
+                              type="text" 
+                              value={editingItem.data.date || ''} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                              required 
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Voucher Memo Note:' : 'মন্তব্য/রসিদ নোট:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.note || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {editingItem.category === 'bank' && (
+                      <>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Bank Account Name:' : 'ব্যাংক হিসাবের নাম:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.bankName || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, bankName: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
+                          <input 
+                            type="number" 
+                            value={editingItem.data.amount || 0} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-[#C6933A] outline-none"
+                            required 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Deposit / Withdrawal:' : 'লেনদেনের ধরণ:'}</label>
+                          <select 
+                            value={editingItem.data.type || 'deposit'} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, type: e.target.value as any } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                          >
+                            <option value="deposit">{language === 'en' ? 'Deposit (ব্যাংক জমা)' : 'ব্যাংক আমানত জমা (Deposit)'}</option>
+                            <option value="profit">{language === 'en' ? 'Bank Profit (ব্যাংক প্রদত্ত লভ্যাংশ)' : 'ব্যাংক প্রদত্ত লভ্যাংশ (Profit)'}</option>
+                            <option value="withdraw">{language === 'en' ? 'Withdraw (ব্যাংক উত্তোলন)' : 'ব্যাংক থেকে উত্তোলন (Withdraw)'}</option>
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Accounting Period:' : 'সময়কাল:'}</label>
+                            <select 
+                              value={editingItem.data.period || 'since_12_march'} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none bg-stone-50"
+                            >
+                              <option value="prior">{periodLabels.priorTitle}</option>
+                              <option value="since_12_march">{periodLabels.sinceTitle}</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Post Date:' : 'তারিখ:'}</label>
+                            <input 
+                              type="text" 
+                              value={editingItem.data.date || ''} 
+                              onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
+                              className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                              required 
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-stone-600 font-bold mb-1">{language === 'en' ? 'Voucher Memoir Note:' : 'মন্তব্য/রসিদ ভাউচার:'}</label>
+                          <input 
+                            type="text" 
+                            value={editingItem.data.note || ''} 
+                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
+                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-[#C6933A] outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {/* Action Footer */}
+                    <div className="pt-4 border-t border-stone-200 flex items-center justify-end gap-2 text-xs">
+                      <button 
+                        type="button" 
+                        onClick={() => setEditingItem(null)} 
+                        className="py-2 px-4 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
+                      >
+                        {language === 'en' ? 'Cancel' : 'বাতিল'}
+                      </button>
+                      <button 
+                        type="submit" 
+                        className="py-2 px-5 rounded-lg bg-[#0F213E] hover:bg-[#162C4E] text-white flex items-center gap-1 font-extrabold cursor-pointer"
+                      >
+                        <Save className="h-4 w-4 text-[#D8A24A]" />
+                        <span>{language === 'en' ? 'Save Changes' : 'সংরক্ষণ করুন'}</span>
+                      </button>
+                    </div>
+                  </form>
                 </div>
-                
               </div>
-          )}
+            )}
 
-          {/* Edit Modal Overlay */}
-          {editingItem && (
-            <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-stone-950/40 backdrop-blur-xs">
-              <div className="fixed inset-0 cursor-pointer" onClick={() => setEditingItem(null)} />
-              <div className="relative bg-white rounded-3xl border border-stone-200 shadow-2xl max-w-md w-full overflow-hidden p-6 z-10 animate-in fade-in zoom-in-95 leading-normal">
-                {/* Form header */}
-                <div className="pb-3 border-b border-stone-150 flex items-center justify-between mb-4 select-none">
-                  <h3 className="font-extrabold text-stone-900 text-xs md:text-sm flex items-center gap-1.5">
-                    <Edit className="h-4 w-4 text-emerald-800" />
-                    <span>{language === 'en' ? 'Edit Fund Record' : 'তহবিল তথ্য সংশোধন ফরম ✏️'}</span>
-                  </h3>
-                  <button type="button" onClick={() => setEditingItem(null)} className="p-1 rounded hover:bg-stone-50 text-stone-400 hover:text-stone-750">
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                
-                {/* Dynamic form inputs based on editingItem.category */}
-                <form onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSaveSettingsItem(editingItem.category, editingItem.id, editingItem.data);
-                }} className="space-y-4 text-xs font-semibold text-stone-800">
-                  {editingItem.category === 'members' && (
-                    <>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Member Name:' : 'সদস্যের নাম:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.name || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, name: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Member Code:' : 'সদস্য কোড (উদা: S-25):'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.id || ''} 
-                          disabled
-                          className="w-full p-2.5 rounded-lg border border-stone-200 font-bold bg-stone-105 text-stone-500 cursor-not-allowed outline-none select-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Mobile Number:' : 'মোবাইল নাম্বার:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.mobile || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, mobile: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Custom Password:' : 'লগইন গোপন পাসওয়ার্ড:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.password || ''} 
-                          placeholder={language === 'en' ? 'Password default: Last 4 digits of phone' : 'ডিফল্ট پاسওয়ার্ড: মোবাইলের শেষ ৪ সংখ্যা বা ১২৩৪'}
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, password: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                        />
-                      </div>
-                    </>
-                  )}
+            {/* Delete Confirmation Modal Overlay */}
+            {deleteConfirmItem && (
+              <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-stone-950/45 backdrop-blur-xs">
+                <div className="fixed inset-0 cursor-pointer" onClick={() => setDeleteConfirmItem(null)} />
+                <div className="relative bg-white rounded-3xl border border-stone-200 shadow-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 z-10 animate-in fade-in zoom-in-95 leading-normal text-left">
+                  {/* Header */}
+                  <div className="pb-3 border-b border-stone-200 flex items-center justify-between mb-4 select-none">
+                    <h3 className="font-extrabold text-red-700 text-xs md:text-sm flex items-center gap-1.5">
+                      <span className="p-1 rounded bg-red-50 text-red-600">🚨</span>
+                      <span>{language === 'en' ? 'Confirm Permanent Deletion' : 'চিরতরে মুছে ফেলার অনুমতি'}</span>
+                    </h3>
+                    <button type="button" onClick={() => setDeleteConfirmItem(null)} className="p-1.5 rounded hover:bg-stone-100 text-stone-400 hover:text-stone-700">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
 
-                  {editingItem.category === 'deposits' && (
-                    <>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Select Member:' : 'সংযুক্ত সদস্য খতিয়ান:'}</label>
-                        <select 
-                          value={editingItem.data.memberId || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, memberId: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                        >
-                          {members.map(m => (
-                            <option key={m.id} value={m.id}>{m.name} ({m.id})</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
-                        <input 
-                          type="number" 
-                          value={editingItem.data.amount || 0} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Deposit Type:' : 'লেনদেনের ধরণ (আদায় / ফেরত):'}</label>
-                        <select 
-                          value={editingItem.data.type || 'deposit'} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, type: e.target.value as any } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                        >
-                          <option value="deposit">{language === 'en' ? 'Deposit - আদায়' : 'আমানত সংগ্রহ (Deposit)'}</option>
-                          <option value="return">{language === 'en' ? 'Return - ফেরত' : 'আমানত ফেরত (Return)'}</option>
-                        </select>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Account Period:' : 'সময়কাল ফিল্টার:'}</label>
-                          <select 
-                            value={editingItem.data.period || 'since_12_march'} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                          >
-                            <option value="prior">{language === 'en' ? 'Prior (পুরাতন)' : 'পুরাতন (১২ মার্চ পূর্বের)'}</option>
-                            <option value="since_12_march">{language === 'en' ? 'Since 12 March (নতুন)' : 'নতুন (১২ মার্চের পর)'}</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Post Date:' : 'তারিখ:'}</label>
-                          <input 
-                            type="text" 
-                            value={editingItem.data.date || ''} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                            required 
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Specific Description:' : 'মন্তব্য/মোমো:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.note || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                        />
-                      </div>
-                    </>
-                  )}
+                  {/* Body Content */}
+                  <div className="space-y-4 text-xs font-semibold text-stone-800 py-1">
+                    <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-[11px] leading-relaxed">
+                      {language === 'en' 
+                        ? 'Warning: This action is completely irreversible. All associated details and states for this entry will be removed.' 
+                        : 'সতর্কতা: এই পদক্ষেপটি সম্পূর্ণ অপরিবর্তনযোগ্য। এই খতিয়ান বা সদস্য সম্পর্কিত সমস্ত তথ্য ও রেকর্ড ডাটাবেজ থেকে চিরতরে মুছে যাবে।'}
+                    </div>
 
-                  {editingItem.category === 'loans' && (
-                    <>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Borrower Member:' : 'ঋণগ্রহীতা সদস্য:'}</label>
-                        <select 
-                          value={editingItem.data.memberId || ''} 
-                          onChange={(e) => {
-                            const selectedM = members.find(m => m.id === e.target.value);
-                            setEditingItem({ 
-                              ...editingItem, 
-                              data: { 
-                                ...editingItem.data, 
-                                memberId: e.target.value,
-                                borrowerName: selectedM ? selectedM.name : editingItem.data.borrowerName
-                              } 
-                            });
-                          }}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                        >
-                          <option value="">{language === 'en' ? '-- Non-Member Borrower --' : '-- সাধারণ বাইরস্থ ঋণগ্রহীতা --'}</option>
-                          {members.map(m => (
-                            <option key={m.id} value={m.id}>{m.name} ({m.id})</option>
-                          ))}
-                        </select>
+                    <div className="bg-stone-50 p-3.5 rounded-xl border border-stone-200 space-y-1">
+                      <span className="text-[9px] text-stone-500 uppercase block font-extrabold tracking-wider">
+                        {language === 'en' ? 'Selected Target Entry:' : 'বাছাইকৃত তথ্য বিবরণী:'}
+                      </span>
+                      <div className="text-[11.5px] font-extrabold text-stone-950">
+                        {deleteConfirmItem.label}
                       </div>
-                      {!editingItem.data.memberId && (
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Borrower Name:' : 'ঋণগ্রহীতার নাম (বাইরে):'}</label>
-                          <input 
-                            type="text" 
-                            value={editingItem.data.borrowerName || ''} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, borrowerName: e.target.value } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                            required 
-                          />
-                        </div>
-                      )}
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
-                        <input 
-                          type="number" 
-                          value={editingItem.data.amount || 0} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
+                      <div className="text-[9.5px] font-mono text-stone-500">
+                        ID: {deleteConfirmItem.id}
                       </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Loan Type:' : 'লেনদেনের ধরণ (বিতরণ/আদায়):'}</label>
-                        <select 
-                          value={editingItem.data.type || 'give'} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, type: e.target.value as any } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                        >
-                          <option value="give">{language === 'en' ? 'Given (ধার প্রদান)' : 'ধার বা ঋণ প্রদান (Give)'}</option>
-                          <option value="receive">{language === 'en' ? 'Received (ধার আদায়)' : 'ধার বা ঋণ আদায় (Receive)'}</option>
-                        </select>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Account Period:' : 'সময়কাল:'}</label>
-                          <select 
-                            value={editingItem.data.period || 'since_12_march'} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                          >
-                            <option value="prior">{language === 'en' ? 'Prior (পুরাতন)' : 'পুরাতন (১২ মার্চ পূর্বের)'}</option>
-                            <option value="since_12_march">{language === 'en' ? 'Since 12 March (নতুন)' : 'নতুন (১২ মার্চের পর)'}</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Post Date:' : 'তারিখ:'}</label>
-                          <input 
-                            type="text" 
-                            value={editingItem.data.date || ''} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                            required 
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Specific Description:' : 'মন্তব্য/মোমো:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.note || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-305 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                        />
-                      </div>
-                    </>
-                  )}
+                    </div>
+                  </div>
 
-                  {editingItem.category === 'transactions' && (
-                    <>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Account Ledger Line:' : 'লেনদেনের খাত/ক্যাটাগরি:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.category || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, category: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
-                        <input 
-                          type="number" 
-                          value={editingItem.data.amount || 0} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Accounting Period:' : 'সময়কাল:'}</label>
-                          <select 
-                            value={editingItem.data.period || 'since_12_march'} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                          >
-                            <option value="prior">{language === 'en' ? 'Prior (পুরাতন)' : 'পুরাতন (১২ মার্চ পূর্বের)'}</option>
-                            <option value="since_12_march">{language === 'en' ? 'Since 12 March (নতুন)' : 'নতুন (১২ মার্চের পর)'}</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Date:' : 'তারিখ:'}</label>
-                          <input 
-                            type="text" 
-                            value={editingItem.data.date || ''} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                            required 
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Voucher Memo Note:' : 'মন্তব্য/রসিদ নোট:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.note || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {editingItem.category === 'bank' && (
-                    <>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Bank Account Name:' : 'ব্যাংক হিসাবের নাম:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.bankName || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, bankName: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Amount (Taka):' : 'পরিমাণ (টাকা):'}</label>
-                        <input 
-                          type="number" 
-                          value={editingItem.data.amount || 0} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, amount: parseFloat(e.target.value) || 0 } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold font-mono focus:ring-1 focus:ring-emerald-700 outline-none"
-                          required 
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Deposit / Withdrawal:' : 'লেনদেনের ধরণ:'}</label>
-                        <select 
-                          value={editingItem.data.type || 'deposit'} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, type: e.target.value as any } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                        >
-                          <option value="deposit">{language === 'en' ? 'Deposit (ব্যাংক জমা)' : 'ব্যাংক আমানত জমা (Deposit)'}</option>
-                          <option value="profit">{language === 'en' ? 'Bank Profit (ব্যাংক প্রদত্ত লভ্যাংশ)' : 'ব্যাংক প্রদত্ত লভ্যাংশ (Profit)'}</option>
-                          <option value="withdraw">{language === 'en' ? 'Withdraw (ব্যাংক উত্তোলন)' : 'ব্যাংক থেকে উত্তোলন (Withdraw)'}</option>
-                        </select>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Accounting Period:' : 'সময়কাল:'}</label>
-                          <select 
-                            value={editingItem.data.period || 'since_12_march'} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, period: e.target.value as any } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
-                          >
-                            <option value="prior">{language === 'en' ? 'Prior (পুরাতন)' : 'পুরাতন (১২ মার্চ পূর্বের)'}</option>
-                            <option value="since_12_march">{language === 'en' ? 'Since 12 March (নতুন)' : 'নতুন (১২ মার্চের পর)'}</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Post Date:' : 'তারিখ:'}</label>
-                          <input 
-                            type="text" 
-                            value={editingItem.data.date || ''} 
-                            onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, date: e.target.value } })}
-                            className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                            required 
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-stone-650 font-bold mb-1">{language === 'en' ? 'Voucher Memoir Note:' : 'মন্তব্য/রসিদ ভাউচার:'}</label>
-                        <input 
-                          type="text" 
-                          value={editingItem.data.note || ''} 
-                          onChange={(e) => setEditingItem({ ...editingItem, data: { ...editingItem.data, note: e.target.value } })}
-                          className="w-full p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {/* Action Footer */}
-                  <div className="pt-4 border-t border-stone-150 flex items-center justify-end gap-2 text-xs">
+                  {/* Actions Footer */}
+                  <div className="pt-4 border-t border-stone-200 flex items-center justify-end gap-2 text-xs">
                     <button 
                       type="button" 
-                      onClick={() => setEditingItem(null)} 
-                      className="py-2 px-4 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
+                      onClick={() => setDeleteConfirmItem(null)} 
+                      className="py-2 px-3.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
                     >
                       {language === 'en' ? 'Cancel' : 'বাতিল'}
                     </button>
                     <button 
-                      type="submit" 
-                      className="py-2 px-5 rounded-lg bg-emerald-850 hover:bg-emerald-900 border-b-2 border-emerald-950 text-white flex items-center gap-1 font-extrabold cursor-pointer"
+                      type="button"
+                      onClick={() => {
+                        handleDeleteSettingsItem(deleteConfirmItem.category, deleteConfirmItem.id);
+                        setDeleteConfirmItem(null);
+                      }}
+                      className="py-2 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center gap-1 font-extrabold cursor-pointer border-b-2 border-red-800"
                     >
-                      <Save className="h-4 w-4" />
-                      <span>{language === 'en' ? 'Save Changes' : 'সংরক্ষণ করুন'}</span>
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{language === 'en' ? 'Yes, Delete' : 'হ্যাঁ, মুছে ফেলুন'}</span>
                     </button>
                   </div>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* Delete Confirmation Modal Overlay */}
-          {deleteConfirmItem && (
-            <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-stone-950/45 backdrop-blur-xs">
-              <div className="fixed inset-0 cursor-pointer" onClick={() => setDeleteConfirmItem(null)} />
-              <div className="relative bg-white rounded-3xl border border-stone-200 shadow-2xl max-w-sm w-full overflow-hidden p-6 z-10 animate-in fade-in zoom-in-95 leading-normal text-left">
-                {/* Header */}
-                <div className="pb-3 border-b border-stone-150 flex items-center justify-between mb-4 select-none">
-                  <h3 className="font-extrabold text-red-700 text-xs md:text-sm flex items-center gap-1.5">
-                    <span className="p-1 rounded bg-red-50 text-red-650">🚨</span>
-                    <span>{language === 'en' ? 'Confirm Permanent Deletion' : 'চিরতরে মুছে ফেলার অনুমতি'}</span>
-                  </h3>
-                  <button type="button" onClick={() => setDeleteConfirmItem(null)} className="p-1 rounded hover:bg-stone-50 text-stone-400 hover:text-stone-750">
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {/* Body Content */}
-                <div className="space-y-4 text-xs font-semibold text-stone-800 py-1">
-                  <div className="p-3 rounded-2xl bg-red-50 border border-red-150 text-red-800 text-[11px] leading-relaxed">
-                    {language === 'en' 
-                      ? 'Warning: This action is completely irreversible. All associated details and states for this entry will be removed.' 
-                      : 'সতর্কতা: এই পদক্ষেপটি সম্পূর্ণ অপরিবর্তনযোগ্য। এই খতিয়ান বা সদস্য সম্পর্কিত সমস্ত তথ্য ও রেকর্ড ডাটাবেজ থেকে চিরতরে মুছে যাবে।'}
-                  </div>
-
-                  <div className="bg-stone-50 p-3.5 rounded-xl border border-stone-150 space-y-1">
-                    <span className="text-[9px] text-stone-450 uppercase block font-extrabold tracking-wider">
-                      {language === 'en' ? 'Selected Target Entry:' : 'বাছাইকৃত তথ্য বিবরণী:'}
-                    </span>
-                    <div className="text-[11.5px] font-extrabold text-stone-950">
-                      {deleteConfirmItem.label}
-                    </div>
-                    <div className="text-[9.5px] font-mono text-stone-500">
-                      ID: {deleteConfirmItem.id}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Actions Footer */}
-                <div className="pt-4 border-t border-stone-150 flex items-center justify-end gap-2 text-xs">
-                  <button 
-                    type="button" 
-                    onClick={() => setDeleteConfirmItem(null)} 
-                    className="py-2 px-3.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
-                  >
-                    {language === 'en' ? 'Cancel' : 'বাতিল'}
-                  </button>
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      handleDeleteSettingsItem(deleteConfirmItem.category, deleteConfirmItem.id);
-                      setDeleteConfirmItem(null);
-                    }}
-                    className="py-2 px-4.5 rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center gap-1 font-extrabold cursor-pointer border-b-2 border-red-800"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>{language === 'en' ? 'Yes, Delete' : 'হ্যাঁ, মুছে ফেলুন'}</span>
-                  </button>
                 </div>
               </div>
-            </div>
-          )}
-          
-        </main>
+            )}
+            
+          </main>
 
-      </div>
-      {/* Persistent global footer */}
-      <footer className="bg-natural-warm text-natural-green/90 border-t-2 border-natural-green/20 px-6 pt-5 pb-24 lg:pb-6 text-xs mt-auto font-medium shadow-inner">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left leading-normal">
-          <div className="space-y-1.5 w-full md:w-auto text-center md:text-left">
-            <p className="font-extrabold text-natural-green text-[13px] tracking-wide">
-              {language === 'en' ? 'Digital Samity Accounts Ledger' : 'ডিজিটাল সমিতি হিসাব পোর্টাল'}
-            </p>
-            <p className="text-[10.5px] text-stone-600 font-medium leading-relaxed">
-              <span className="font-bold text-stone-700">{language === 'en' ? 'Developer:' : 'ডেভেলপার:'}</span>{' '}
-              <span className="font-extrabold text-emerald-850">MD. Tareq</span>{' '}
-              <span className="text-stone-300 mx-1">|</span>{' '}
-              {language === 'en' 
-                ? 'Pallisanchy Bank, Field Assistant, Rangunia Branch, Chattogram' 
-                : 'পল্লী সঞ্চয় ব্যাংক, ফিল্ড অ্যাসিস্ট্যান্ট, রাঙ্গুনিয়া শাখা, চট্টগ্রাম'}
-            </p>
-          </div>
         </div>
-      </footer>
-
-      {/* Mobile Sticky Bottom Navigation Dock */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-natural-green text-natural-cream border-t-2 border-natural-gold shadow-2xl px-1 py-1.5 flex items-center justify-around">
-        {menuItems.map((item) => {
-          const IconComp = item.icon;
-          const isActive = activeTab === item.id;
-          
-          const mobileLabel = 
-            item.id === 'dashboard' ? (language === 'en' ? 'Home' : 'হোম') :
-            item.id === 'members' ? (language === 'en' ? 'Member' : 'সদস্য') :
-            item.id === 'loans' ? (language === 'en' ? 'Loans' : 'ধার/ঋণ') :
-            item.id === 'transactions' ? (language === 'en' ? 'Posting' : 'আয়-ব্যয়') :
-            item.id === 'bank' ? (language === 'en' ? 'Bank' : 'ব্যাংক') :
-            item.id === 'reports' ? (language === 'en' ? 'Report' : 'রিপোর্ট') :
-            (language === 'en' ? 'Settings' : 'সেটিংস');
-
-          return (
-            <button
-              key={item.id}
-              onClick={() => {
-                setActiveTab(item.id);
-                setIsMobileMenuOpen(false);
-              }}
-              className={`flex flex-col items-center justify-center flex-1 py-0.5 transition-all outline-none border-none select-none active:scale-95 cursor-pointer ${
-                isActive ? 'text-natural-gold scale-105 font-bold' : 'text-natural-cream/70 hover:text-white'
-              }`}
-            >
-              <IconComp className="h-4.5 w-4.5 mb-0.5 shrink-0" />
-              <span className="text-[9px] font-bold tracking-tighter leading-none select-none">{mobileLabel}</span>
-            </button>
-          );
-        })}
-      </div>
-      
-      {/* Master Data Reset Double Confirmation Modal */}
-      {resetModalOpen && (
-        <div className="fixed inset-0 z-[200] overflow-y-auto flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl p-6 max-w-md w-full border border-stone-200 shadow-2xl space-y-4 font-sans text-stone-900 animate-in zoom-in-95 duration-100">
-            <div className="flex items-start gap-3">
-              <div className="p-3 bg-red-100 text-red-600 rounded-full shrink-0">
-                <Trash2 className="h-6 w-6" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-extrabold text-sm md:text-md text-red-600">
-                  {resetType === 'factory' ? (language === 'en' ? 'Confirm Factory Reset?' : 'তথ্য ফ্যাক্টরি রিসেট নিশ্চিতকরণ?') : (language === 'en' ? 'Wipe Entire Database?' : 'ডাটাবেজ সম্পূর্ণ মুছে ফেলার নিশ্চিতকরণ?')}
-                </h3>
-                <p className="text-[11px] text-stone-500 font-medium leading-relaxed">
-                  {resetType === 'factory' 
-                    ? (language === 'en' ? 'This will restore the ledger to initial test sample records. All your custom entries added after initialization will be cleaned.' : 'এটি সমিতির খতিয়ানকে প্রারম্ভিক নমুনা বা প্রাথমিক অবস্থায় ফিরিয়ে নিয়ে যাবে। রিসেট দেওয়ার সাথে সাথে আপনার পরবর্তী সকল পোস্টিং মুছে যাবে।') 
-                    : (language === 'en' ? 'This is a complete database wipe! All members, deposits, refunds, loans, incomes, and expenses will be permanently deleted (0 records).' : 'এটি একটি চূড়ান্ত অ্যাকশন! লাইভ সার্ভার এবং আপনার ব্রাউজার উভয় স্থান থেকেই সকল সদস্য, আমানত এবং সমস্ত ট্রানজেকশন আজীবনের জন্য মুছে শূন্য (০) হয়ে যাবে।')}
-                </p>
-              </div>
+        {/* Persistent global footer */}
+        <footer className="bg-[#EFECE1] text-[#0F213E] border-t border-[#E0DAC8] px-6 pt-5 pb-24 lg:pb-6 text-xs mt-auto font-medium">
+          <div className="max-w-[1280px] mx-auto flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left leading-normal">
+            <div className="space-y-1.5 w-full md:w-auto text-center md:text-left">
+              <p className="font-extrabold text-[#0F213E] text-[13px] tracking-wide">
+                {language === 'en' ? 'Digital Samity Accounts Ledger' : 'ডিজিটাল সমিতি হিসাব পোর্টাল'}
+              </p>
+              <p className="text-[10.5px] text-stone-600 font-medium leading-relaxed">
+                <span className="font-bold text-stone-700">{language === 'en' ? 'Developer:' : 'ডেভেলপার:'}</span>{' '}
+                <span className="font-extrabold text-[#0F213E]">MD. Tareq</span>{' '}
+                <span className="text-stone-400 mx-1">|</span>{' '}
+                {language === 'en' 
+                  ? 'Pallisanchy Bank, Field Assistant, Rangunia Branch, Chattogram' 
+                  : 'পল্লী সঞ্চয় ব্যাংক, ফিল্ড অ্যাসিস্ট্যান্ট, রাঙ্গুনিয়া শাখা, চট্টগ্রাম'}
+              </p>
             </div>
+          </div>
+        </footer>
 
-            <div className="bg-stone-50 p-3.5 rounded-2xl border border-stone-200">
-              <span className="text-[10px] text-stone-600 font-bold block mb-2 text-center uppercase tracking-wider">
-                {language === 'en' ? 'To confirm, type "RESET" in the box below:' : 'নিশ্চিত করতে নিচে ইংরেজি বড় হাতের অক্ষরে "RESET" লিখুন:'}
-              </span>
-              <input
-                type="text"
-                placeholder="RESET"
-                value={resetConfirmText}
-                onChange={(e) => setResetConfirmText(e.target.value)}
-                className="w-full text-center p-3 font-black tracking-widest text-red-700 bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-650 text-sm font-mono placeholder:tracking-normal placeholder:font-sans placeholder:text-stone-300 uppercase"
-              />
-            </div>
+        {/* Mobile Sticky Bottom Navigation Dock (Core Tabs; Settings lives in top Menu Drawer) */}
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0F213E] text-white border-t border-[#C6933A]/50 shadow-2xl px-1 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)] flex items-center justify-around">
+          {menuItems.filter((item) => item.id !== 'settings' && (userRole === 'admin' || item.id !== 'data_manager')).map((item) => {
+            const IconComp = item.icon;
+            const isActive = activeTab === item.id;
+            
+            const mobileLabel = 
+              item.id === 'dashboard' ? (language === 'en' ? 'Home' : 'হোম') :
+              item.id === 'members' ? (language === 'en' ? 'Member' : 'সদস্য') :
+              item.id === 'loans' ? (language === 'en' ? 'Loans' : 'ঋণ') :
+              item.id === 'transactions' ? (language === 'en' ? 'Posting' : 'আয়-ব্যয়') :
+              item.id === 'bank' ? (language === 'en' ? 'Bank' : 'ব্যাংক') :
+              item.id === 'data_manager' ? (language === 'en' ? 'Data' : 'তথ্য এডিট') :
+              (language === 'en' ? 'Report' : 'রিপোর্ট');
 
-            <div className="flex gap-2.5 pt-2">
+            return (
               <button
+                key={item.id}
                 type="button"
                 onClick={() => {
-                  setResetModalOpen(false);
-                  setResetType(null);
-                  setResetConfirmText('');
+                  setActiveTab(item.id);
+                  setIsMobileMenuOpen(false);
                 }}
-                className="flex-1 py-3 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-xl transition cursor-pointer text-center active:scale-95 transition-all"
-              >
-                {language === 'en' ? 'Cancel' : 'বাতিল করুন'}
-              </button>
-              <button
-                type="button"
-                disabled={resetConfirmText.trim().toUpperCase() !== 'RESET'}
-                onClick={async () => {
-                  const type = resetType;
-                  setResetModalOpen(false);
-                  setResetType(null);
-                  setResetConfirmText('');
-                  if (type === 'factory') {
-                    await executeResetData();
-                  } else if (type === 'wipe') {
-                    await executeWipeAllCompletely();
-                  }
-                }}
-                className={`flex-1 py-3 text-xs font-black text-white rounded-xl transition shadow-md flex items-center justify-center gap-1 cursor-pointer select-none ${
-                  resetConfirmText.trim().toUpperCase() === 'RESET'
-                    ? 'bg-red-600 hover:bg-red-700 active:scale-95 text-white'
-                    : 'bg-stone-200 cursor-not-allowed text-stone-400 border border-stone-300'
+                className={`flex flex-col items-center justify-center flex-1 min-h-[52px] py-1 px-0.5 rounded-xl transition-all outline-none border-none select-none active:scale-95 cursor-pointer ${
+                  isActive ? 'bg-[#C6933A]/20 text-[#D8A24A] font-bold' : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Check className="h-4 w-4 shrink-0" />
-                <span>{language === 'en' ? 'Confirm Reset' : 'রিসেট সম্পন্ন করুন'}</span>
+                <IconComp className="h-4.5 w-4.5 mb-0.5 shrink-0" />
+                <span className="text-[9.5px] font-bold tracking-tight leading-none select-none whitespace-nowrap">{mobileLabel}</span>
               </button>
+            );
+          })}
+        </div>
+        
+        {/* Master Data Reset Double Confirmation Modal */}
+        {resetModalOpen && (
+          <div className="fixed inset-0 z-[200] overflow-y-auto flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-sm">
+            <div className="bg-white rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90dvh] overflow-y-auto border border-stone-200 shadow-2xl space-y-4 font-sans text-stone-900 animate-in zoom-in-95 duration-100">
+              <div className="flex items-start gap-3">
+                <div className="p-3 bg-red-100 text-red-600 rounded-full shrink-0">
+                  <Trash2 className="h-6 w-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-sm md:text-md text-red-600">
+                    {resetType === 'factory' ? (language === 'en' ? 'Confirm Factory Reset?' : 'তথ্য ফ্যাক্টরি রিসেট নিশ্চিতকরণ?') : (language === 'en' ? 'Wipe Entire Database?' : 'ডাটাবেজ সম্পূর্ণ মুছে ফেলার নিশ্চিতকরণ?')}
+                  </h3>
+                  <p className="text-[11px] text-stone-500 font-medium leading-relaxed">
+                    {resetType === 'factory' 
+                      ? (language === 'en' ? 'This will restore the ledger to initial test sample records. All your custom entries added after initialization will be cleaned.' : 'এটি সমিতির খতিয়ানকে প্রারম্ভিক নমুনা বা প্রাথমিক অবস্থায় ফিরিয়ে নিয়ে যাবে। রিসেট দেওয়ার সাথে সাথে আপনার পরবর্তী সকল পোস্টিং মুছে যাবে।') 
+                      : (language === 'en' ? 'This is a complete database wipe! All members, deposits, refunds, loans, incomes, and expenses will be permanently deleted (0 records).' : 'এটি একটি চূড়ান্ত অ্যাকশন! লাইভ সার্ভার এবং আপনার ব্রাউজার উভয় স্থান থেকেই সকল সদস্য, আমানত এবং সমস্ত ট্রানজেকশন আজীবনের জন্য মুছে শূন্য (০) হয়ে যাবে।')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-stone-50 p-3.5 rounded-2xl border border-stone-200">
+                <span className="text-[10px] text-stone-600 font-bold block mb-2 text-center uppercase tracking-wider">
+                  {language === 'en' ? 'To confirm, type "RESET" in the box below:' : 'নিশ্চিত করতে নিচে ইংরেজি বড় হাতের অক্ষরে "RESET" লিখুন:'}
+                </span>
+                <input
+                  type="text"
+                  placeholder="RESET"
+                  value={resetConfirmText}
+                  onChange={(e) => setResetConfirmText(e.target.value)}
+                  className="w-full text-center p-3 font-black tracking-widest text-red-700 bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-600 text-sm font-mono placeholder:tracking-normal placeholder:font-sans placeholder:text-stone-300 uppercase"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetModalOpen(false);
+                    setResetType(null);
+                    setResetConfirmText('');
+                  }}
+                  className="flex-1 py-3 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-xl transition cursor-pointer text-center active:scale-95"
+                >
+                  {language === 'en' ? 'Cancel' : 'বাতিল করুন'}
+                </button>
+                <button
+                  type="button"
+                  disabled={resetConfirmText.trim().toUpperCase() !== 'RESET'}
+                  onClick={async () => {
+                    const type = resetType;
+                    setResetModalOpen(false);
+                    setResetType(null);
+                    setResetConfirmText('');
+                    if (type === 'factory') {
+                      await executeResetData();
+                    } else if (type === 'wipe') {
+                      await executeWipeAllCompletely();
+                    }
+                  }}
+                  className={`flex-1 py-3 text-xs font-black text-white rounded-xl transition shadow-md flex items-center justify-center gap-1 cursor-pointer select-none ${
+                    resetConfirmText.trim().toUpperCase() === 'RESET'
+                      ? 'bg-red-600 hover:bg-red-700 active:scale-95 text-white'
+                      : 'bg-stone-200 cursor-not-allowed text-stone-400 border border-stone-300'
+                  }`}
+                >
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span>{language === 'en' ? 'Confirm Reset' : 'রিসেট সম্পন্ন করুন'}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* Editable Period Labels Modal (সময়কাল নাম ও বিবরণ সম্পাদনা) */}
+        {isPeriodEditorOpen && (
+          <div className="fixed inset-0 z-[200] overflow-y-auto flex items-center justify-center p-4 bg-[#091428]/70 backdrop-blur-sm">
+            <div className="fixed inset-0" onClick={() => setIsPeriodEditorOpen(false)} />
+            <div className="relative z-10 bg-white rounded-3xl p-5 sm:p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto border border-[#E2E7F0] shadow-2xl space-y-4 text-[#0F213E]">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-[#FDF8EC] border border-[#C6933A]/40 text-[#C6933A]">
+                    <Calendar className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-[#0F213E]">
+                      সময়কালের নাম ও বিবরণ সম্পাদনা
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      ১২ মার্চ আগে ও ১২ মার্চ পরে সহ আপনার পছন্দমতো নাম লিখুন
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPeriodEditorOpen(false)}
+                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSavePeriodLabels} className="space-y-4 text-xs font-semibold">
+                {/* Prior Period (১২ মার্চ আগে) */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <span className="text-[11px] font-extrabold text-[#0F213E] block">
+                    ১। প্রথম সময়কাল (১২ মার্চ আগে / পূর্বের হিসাব)
+                  </span>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 font-bold mb-1">
+                      শিরোনাম ও নাম *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draftPeriodLabels.priorTitle}
+                      onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, priorTitle: e.target.value })}
+                      placeholder="যেমন: ১২ মার্চ আগে — আব্দুল করিম (পূর্বের হিসাব)"
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold text-[#0F213E] focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 font-bold mb-1">
+                        সংক্ষিপ্ত নাম (ব্যাজ/মোবাইল) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={draftPeriodLabels.priorShort}
+                        onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, priorShort: e.target.value })}
+                        placeholder="যেমন: ১২ মার্চ আগে"
+                        className="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#0F213E] focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 font-bold mb-1">
+                        উপ-বিবরণ (ঐচ্ছিক)
+                      </label>
+                      <input
+                        type="text"
+                        value={draftPeriodLabels.priorDesc}
+                        onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, priorDesc: e.target.value })}
+                        placeholder="যেমন: ১২ মার্চ ২০২৫ এর পূর্বের"
+                        className="w-full p-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Since 12 March Period (১২ মার্চ পরে) */}
+                <div className="p-3.5 rounded-2xl bg-[#FDF8EC] border border-[#C6933A]/40 space-y-2.5">
+                  <span className="text-[11px] font-extrabold text-[#0F213E] block">
+                    ২। দ্বিতীয় সময়কাল (১২ মার্চ পরে / নতুন হিসাব)
+                  </span>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 font-bold mb-1">
+                      শিরোনাম ও নাম *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draftPeriodLabels.sinceTitle}
+                      onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, sinceTitle: e.target.value })}
+                      placeholder="যেমন: ১২ মার্চ পরে — মোঃ তারেক (নতুন হিসাব)"
+                      className="w-full p-2.5 rounded-xl border border-[#C6933A]/50 bg-white font-bold text-[#0F213E] focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 font-bold mb-1">
+                        সংক্ষিপ্ত নাম (ব্যাজ/মোবাইল) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={draftPeriodLabels.sinceShort}
+                        onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, sinceShort: e.target.value })}
+                        placeholder="যেমন: ১২ মার্চ পরে"
+                        className="w-full p-2 rounded-xl border border-[#C6933A]/50 bg-white font-bold text-[#0F213E] focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 font-bold mb-1">
+                        উপ-বিবরণ (ঐচ্ছিক)
+                      </label>
+                      <input
+                        type="text"
+                        value={draftPeriodLabels.sinceDesc}
+                        onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, sinceDesc: e.target.value })}
+                        placeholder="যেমন: ১২ মার্চ ২০২৫ পরবর্তী"
+                        className="w-full p-2 rounded-xl border border-[#C6933A]/50 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Combined All Period */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <span className="text-[11px] font-extrabold text-[#0F213E] block">
+                    ৩। যৌথ সময়কাল (সব সময় একত্রে)
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 font-bold mb-1">পূর্ণ নাম *</label>
+                      <input
+                        type="text"
+                        required
+                        value={draftPeriodLabels.allTitle}
+                        onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, allTitle: e.target.value })}
+                        className="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#0F213E] focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 font-bold mb-1">সংক্ষিপ্ত নাম *</label>
+                      <input
+                        type="text"
+                        required
+                        value={draftPeriodLabels.allShort}
+                        onChange={(e) => setDraftPeriodLabels({ ...draftPeriodLabels, allShort: e.target.value })}
+                        className="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#0F213E] focus:outline-none focus:ring-2 focus:ring-[#C6933A]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleResetPeriodLabels}
+                    className="py-2 px-3 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>ডিফল্ট নাম</span>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsPeriodEditorOpen(false)}
+                      className="py-2 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingPeriodLabels}
+                      className="py-2 px-5 rounded-xl bg-[#0F213E] hover:bg-[#1A3561] text-white font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <Save className="h-4 w-4 text-[#D8A24A]" />
+                      <span>{isSavingPeriodLabels ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
     </div>
   );

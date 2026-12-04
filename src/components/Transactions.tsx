@@ -15,8 +15,8 @@ import {
   CheckCircle2,
   Image
 } from 'lucide-react';
-import { IncomeTransaction, ExpenseTransaction, BankTransaction, BANK_NAMES, PeriodType } from '../types';
-import { formatBengaliCurrency, toBanglaNumber, downloadElementAsImage, isBankProfitIncomeCategory } from '../utils';
+import { IncomeTransaction, ExpenseTransaction, BankTransaction, BANK_NAMES, PeriodType, PeriodLabelsConfig } from '../types';
+import { formatBengaliCurrency, toBanglaNumber, downloadElementAsImage, isBankProfitIncomeCategory, getPeriodLabels } from '../utils';
 
 interface TransactionsProps {
   incomes: IncomeTransaction[];
@@ -29,6 +29,7 @@ interface TransactionsProps {
   onUpdateExpense: (id: string, updated: Partial<ExpenseTransaction>) => void;
   onDeleteExpense: (id: string) => void;
   selectedPeriod: 'all' | PeriodType;
+  periodLabels?: PeriodLabelsConfig;
   userRole?: 'admin' | 'member' | null;
 }
 
@@ -50,8 +51,10 @@ export default function Transactions({
   onUpdateExpense,
   onDeleteExpense,
   selectedPeriod,
+  periodLabels,
   userRole
 }: TransactionsProps) {
+  const activePeriodLabels = periodLabels || getPeriodLabels();
   const isAdmin = userRole ? userRole === 'admin' : localStorage.getItem('sh_user_role') === 'admin';
 
   const [logoUrl, setLogoUrl] = useState<string>("/icon.svg");
@@ -67,7 +70,7 @@ export default function Transactions({
 
   const renderReportHeader = (title: string, subtitle?: string) => {
     return (
-      <div className="border-b-2 border-emerald-800 pb-5 mb-6 flex flex-col items-center text-center">
+      <div className="border-b-2 border-[#0F213E] pb-5 mb-6 flex flex-col items-center text-center">
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-3 w-full">
           {logoUrl && (
             <img
@@ -78,17 +81,17 @@ export default function Transactions({
             />
           )}
           <div className="text-center sm:text-left">
-            <h2 className="text-xl md:text-2xl font-black text-emerald-950 leading-tight font-sans">
+            <h2 className="text-lg sm:text-xl md:text-2xl font-black text-[#0F213E] leading-tight font-sans">
               অধ্যক্ষ ছৈয়দ শামশুল হুদা(রাঃ) স্মৃতি সংসদ
             </h2>
-            <p className="text-xs text-stone-550 font-bold font-sans mt-0.5">
-              সোনারগাঁও, ধামাইর হাট, রাঙ্গuনিয়া, চট্টগ্রাম।
+            <p className="text-xs text-slate-600 font-bold font-sans mt-0.5">
+              সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।
             </p>
           </div>
         </div>
-        <div className="w-full flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-dashed border-stone-300 pt-3 mt-1 text-[11px] text-stone-550 font-sans font-bold px-2 gap-2">
+        <div className="w-full flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-dashed border-stone-300 pt-3 mt-1 text-[11px] text-slate-600 font-sans font-bold px-2 gap-2">
           <span className="text-stone-700">
-            বিবরণী: <strong className="text-emerald-900 font-extrabold">{title}</strong>
+            বিবরণী: <strong className="text-[#0F213E] font-extrabold">{title}</strong>
             {subtitle && <span className="text-stone-500 font-medium ml-1">({subtitle})</span>}
           </span>
           <span className="text-stone-700">
@@ -329,7 +332,7 @@ export default function Transactions({
               initial={{ scale: 0.9, opacity: 0, y: 15 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 15 }}
-              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center border border-emerald-150 flex flex-col items-center space-y-4"
+              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center border border-[#E2E7F0] flex flex-col items-center space-y-4"
             >
               <div className="h-16 w-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center animate-bounce shadow-sm">
                 <CheckCircle2 className="h-10 w-10 text-emerald-600" />
@@ -345,7 +348,7 @@ export default function Transactions({
               <button
                 type="button"
                 onClick={() => setNotification(null)}
-                className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer font-sans"
+                className="w-full py-2.5 bg-[#0F213E] hover:bg-[#183259] text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer font-sans"
               >
                 ঠিক আছে (OK)
               </button>
@@ -355,28 +358,30 @@ export default function Transactions({
       </AnimatePresence>
 
       {/* Navigation Top Tabs: Incomes vs Expenses */}
-      <div className="flex bg-white rounded-xl shadow-sm border border-emerald-100 p-1 print:hidden">
+      <div className="grid grid-cols-2 gap-1.5 bg-white rounded-xl shadow-xs border border-[#E5E0D3] p-1.5 print:hidden">
         <button
+          type="button"
           onClick={() => { setActiveTab('income'); setCategory(''); }}
-          className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
+          className={`py-3 px-2.5 sm:px-4 rounded-lg font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer min-h-[44px] ${
             activeTab === 'income' 
-              ? 'bg-emerald-600 text-white shadow-md' 
-              : 'text-gray-600 hover:bg-slate-50'
+              ? 'bg-[#0F213E] text-white shadow-md' 
+              : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
-          <TrendingUp className="h-4.5 w-4.5" />
-          <span>আয় ব্যবস্থাপনা (Income Posting)</span>
+          <TrendingUp className={`h-4 w-4 shrink-0 ${activeTab === 'income' ? 'text-[#D8A24A]' : ''}`} />
+          <span className="truncate">আয় পোস্টিং</span>
         </button>
         <button
+          type="button"
           onClick={() => { setActiveTab('expense'); setCategory(''); }}
-          className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
+          className={`py-3 px-2.5 sm:px-4 rounded-lg font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer min-h-[44px] ${
             activeTab === 'expense' 
-              ? 'bg-amber-500 text-white shadow-md' 
-              : 'text-gray-600 hover:bg-slate-50'
+              ? 'bg-[#C6933A] text-[#0F213E] shadow-md' 
+              : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
-          <TrendingDown className="h-4.5 w-4.5" />
-          <span>ব্যয় ব্যবস্থাপনা (Expense Posting)</span>
+          <TrendingDown className="h-4 w-4 shrink-0" />
+          <span className="truncate">ব্যয় পোস্টিং</span>
         </button>
       </div>
 
@@ -384,9 +389,9 @@ export default function Transactions({
         
         {/* Left Section: Postings Form */}
         {isAdmin && (
-          <div className="lg:col-span-5 bg-white rounded-xl shadow border border-emerald-100 p-5 self-start print:hidden">
-          <h3 className="text-md md:text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <PlusCircle className="h-5 w-5 text-emerald-600" />
+          <div className="lg:col-span-5 bg-white rounded-2xl shadow-xs border border-[#E5E0D3] p-4 sm:p-5 self-start print:hidden">
+          <h3 className="text-base md:text-lg font-bold text-[#0F213E] mb-4 flex items-center gap-2">
+            <PlusCircle className="h-5 w-5 text-[#C6933A]" />
             {activeTab === 'income' ? 'সমিতির নতুন আয় সংগৃহীত তথ্যাদি' : 'সমিতির নতুন ব্যয় সংক্রান্ত ভাউচার'}
           </h3>
 
@@ -443,7 +448,7 @@ export default function Transactions({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Amount */}
               <div>
                 <label className="text-xs font-semibold text-gray-700 block mb-1">টাকার পরিমাণ (টাকা) *</label>
@@ -454,7 +459,7 @@ export default function Transactions({
                   placeholder="উদাঃ ২৫০০"
                   value={amount}
                   onChange={(e) => setAmount(cleanAndConvertDigits(e.target.value))}
-                  className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                  className="w-full text-xs font-sans px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#C6933A] bg-white"
                 />
               </div>
 
@@ -466,7 +471,7 @@ export default function Transactions({
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50"
+                  className="w-full text-xs font-sans px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#C6933A] bg-slate-50"
                 />
               </div>
             </div>
@@ -484,8 +489,8 @@ export default function Transactions({
                       : 'bg-stone-50 text-stone-600 border-stone-200'
                   }`}
                 >
-                  <span className="text-[10px] leading-tight">১২ মার্চ থেকে</span>
-                  <span className="text-[8px] opacity-80 leading-tight">নতুন হিসাব</span>
+                  <span className="text-[10px] leading-tight">{activePeriodLabels.sinceShort}</span>
+                  <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.sinceDesc}</span>
                 </button>
                 <button
                   type="button"
@@ -496,8 +501,8 @@ export default function Transactions({
                       : 'bg-stone-50 text-stone-600 border-stone-200'
                   }`}
                 >
-                  <span className="text-[10px] leading-tight">পুরাতন হিসাব</span>
-                  <span className="text-[8px] opacity-80 leading-tight">১২ মার্চের পূর্বের</span>
+                  <span className="text-[10px] leading-tight">{activePeriodLabels.priorShort}</span>
+                  <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.priorDesc}</span>
                 </button>
               </div>
             </div>
@@ -516,10 +521,10 @@ export default function Transactions({
 
             <button
               type="submit"
-              className={`w-full py-2.5 rounded-lg font-bold text-white text-xs shadow cursor-pointer text-center flex items-center justify-center gap-2 ${
+              className={`w-full py-3 rounded-xl font-bold text-xs shadow cursor-pointer text-center flex items-center justify-center gap-2 ${
                 activeTab === 'income' 
-                  ? 'bg-emerald-750 hover:bg-emerald-800 border-b-2 border-emerald-950' 
-                  : 'bg-amber-600 hover:bg-amber-700 border-b-2 border-amber-800'
+                  ? 'bg-[#0F213E] hover:bg-[#183259] text-white border-b-2 border-[#C6933A]' 
+                  : 'bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] border-b-2 border-[#966A21]'
               }`}
             >
               <PlusCircle className="h-4.5 w-4.5" />
@@ -533,59 +538,59 @@ export default function Transactions({
         <div className={`${isAdmin ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-6 print:col-span-12 print:w-full`}>
           
           {/* Quick Filtered summary cards */}
-          <div className="grid grid-cols-2 gap-4 print:hidden">
-            <div className="bg-white rounded-xl shadow p-4 border-l-4 border-emerald-600 flex items-center justify-between">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print:hidden">
+            <div className="bg-white rounded-xl shadow-xs p-4 border-l-4 border-[#0F213E] border-y border-r border-[#E5E0D3] flex items-center justify-between">
               <div>
-                <span className="text-[10px] text-gray-500 block uppercase font-semibold">আয় পরিমাণ (ফিল্টারকৃত)</span>
-                <span className="text-lg md:text-xl font-bold font-mono text-emerald-800 block mt-1">
+                <span className="text-[10px] text-slate-500 block uppercase font-semibold">আয় পরিমাণ (ফিল্টারকৃত)</span>
+                <span className="text-lg md:text-xl font-bold font-mono tabular-nums text-[#0F213E] block mt-1">
                   {formatBengaliCurrency(totalIncomeSum)}
                 </span>
               </div>
-              <TrendingUp className="h-8 w-8 text-emerald-100" />
+              <TrendingUp className="h-8 w-8 text-[#0F213E]/15" />
             </div>
             
-            <div className="bg-white rounded-xl shadow p-4 border-l-4 border-amber-500 flex items-center justify-between">
+            <div className="bg-white rounded-xl shadow-xs p-4 border-l-4 border-[#C6933A] border-y border-r border-[#E5E0D3] flex items-center justify-between">
               <div>
-                <span className="text-[10px] text-gray-500 block uppercase font-semibold">ব্যয় পরিমাণ (ফিল্টারকৃত)</span>
-                <span className="text-lg md:text-xl font-bold font-mono text-amber-600 block mt-1">
+                <span className="text-[10px] text-slate-500 block uppercase font-semibold">ব্যয় পরিমাণ (ফিল্টারকৃত)</span>
+                <span className="text-lg md:text-xl font-bold font-mono tabular-nums text-[#966A21] block mt-1">
                   {formatBengaliCurrency(totalExpenseSum)}
                 </span>
               </div>
-              <TrendingDown className="h-8 w-8 text-amber-100" />
+              <TrendingDown className="h-8 w-8 text-[#C6933A]/25" />
             </div>
           </div>
 
           {/* Table history logs */}
-          <div id="transactions-report-container" className="bg-white rounded-xl shadow p-5 border border-emerald-100 print:shadow-none print:border-none print:p-0">
+          <div id="transactions-report-container" className="bg-white rounded-2xl shadow-xs p-4 sm:p-5 border border-[#E5E0D3] print:shadow-none print:border-none print:p-0">
             
             {renderReportHeader(
               activeTab === 'income' ? 'আয় বিবরণী খতিয়ান (আয় রেকর্ড রশিদ বুক)' : 'ব্যয় ভাউচার খতিয়ান (ব্যয় রেকর্ড রশিদ বুক)',
-              `মেয়াদকাল বিভাগ: ${selectedPeriod === 'all' ? 'সকল সময়কাল' : selectedPeriod === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন হিসেব খাতা'}`
+              `মেয়াদকাল বিভাগ: ${selectedPeriod === 'all' ? activePeriodLabels.allTitle : selectedPeriod === 'since_12_march' ? activePeriodLabels.sinceTitle : activePeriodLabels.priorTitle}`
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6 print-hide">
-              <span className="flex items-center gap-1.5 text-sm font-bold text-gray-955">
-                <History className="h-4.5 w-4.5 text-emerald-600" />
+              <span className="flex items-center gap-1.5 text-sm font-bold text-[#0F213E]">
+                <History className="h-4.5 w-4.5 text-[#C6933A]" />
                 <span>{activeTab === 'income' ? 'আয় রিসিট বুক খতিয়ান' : 'ব্যয় ভাউচার খতিয়ান'}</span>
-                <span className="text-[10px] bg-slate-50 border border-slate-100 rounded-full px-2.5 py-0.5 font-sans font-semibold text-slate-600">
+                <span className="text-[10px] bg-slate-50 border border-slate-200 rounded-full px-2.5 py-0.5 font-sans font-semibold text-slate-600">
                   {toBanglaNumber(activeTab === 'income' ? filteredIncomes.length : filteredExpenses.length)} টি
                 </span>
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="py-1.5 px-2.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
+                  className="py-2 px-3 rounded-lg bg-[#0F213E] hover:bg-[#183259] text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
                 >
-                  <Printer className="h-3 w-3" />
+                  <Printer className="h-3.5 w-3.5" />
                   <span>প্রিন্ট করুন</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => downloadElementAsImage("transactions-report-container", activeTab === 'income' ? 'আয়_বিবরণী_রিপোর্ট' : 'ব্যয়_ভাউচার_রিপোর্ট')}
-                  className="py-1.5 px-2.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
+                  className="py-2 px-3 rounded-lg bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95"
                 >
-                  <Image className="h-3 w-3" />
+                  <Image className="h-3.5 w-3.5" />
                   <span>ছবি ডাউনলোড (PNG)</span>
                 </button>
               </div>
@@ -602,11 +607,11 @@ export default function Transactions({
                     {isAdmin && <th className="py-2.5 px-2 text-center print-hide no-print">অ্যাকশন</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-xs text-stone-850">
+                <tbody className="divide-y divide-slate-100 text-xs text-slate-800">
                   {activeTab === 'income' ? (
                     filteredIncomes.length === 0 ? (
                       <tr>
-                        <td colSpan={isAdmin ? 5 : 4} className="py-10 text-center text-stone-400 font-light text-stone-500">
+                        <td colSpan={isAdmin ? 5 : 4} className="py-10 text-center text-stone-500 font-light">
                           মেয়াদের উপযুক্ত কোনো আয়ের রেকর্ড পাওয়া যায়নি!
                         </td>
                       </tr>
@@ -616,32 +621,32 @@ export default function Transactions({
                         .sort((a,b) => b.date.localeCompare(a.date))
                         .map((i) => (
                           <tr key={i.id} className="hover:bg-emerald-50/10 transition-all">
-                            <td className="py-2.5 px-2 font-sans text-[11px] text-slate-600">{toBanglaNumber(i.date)}</td>
+                            <td className="py-2.5 px-2 font-sans text-[11px] text-slate-600 whitespace-nowrap">{toBanglaNumber(i.date)}</td>
                             <td className="py-2.5 px-2">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-bold text-gray-955">{i.category}</span>
+                                <span className="font-bold text-[#0F213E]">{i.category}</span>
                                 {(i.id.startsWith('inc-bank-') || (i.id !== 'inc-1779776955917' && isBankProfitIncomeCategory(i.category))) && (
                                   <span className="text-[9px] bg-amber-100 text-amber-900 border border-amber-200 px-1.5 py-0.5 rounded font-bold">
                                     ব্যাংক জমায় যুক্ত (হাতে নগদ নয়)
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[10px] text-stone-450 max-w-[200px] truncate block font-light">{i.note}</span>
+                              <span className="text-[10px] text-stone-500 max-w-[200px] truncate block font-light">{i.note}</span>
                             </td>
                             <td className="py-2.5 px-2 text-center">
-                              <span className="text-[9.5px] font-sans px-2.5 py-0.5 rounded-full font-bold bg-amber-50 text-amber-900">
-                                {i.period === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন হিসাব'}
+                              <span className="text-[9.5px] font-sans px-2.5 py-0.5 rounded-full font-bold bg-amber-50 text-amber-900 whitespace-nowrap">
+                                {i.period === 'since_12_march' ? activePeriodLabels.sinceShort : activePeriodLabels.priorShort}
                               </span>
                             </td>
-                            <td className="py-2.5 px-2 text-right font-bold text-emerald-700 font-sans">
+                            <td className="py-2.5 px-2 text-right font-bold text-emerald-700 font-sans whitespace-nowrap">
                               {formatBengaliCurrency(i.amount)}
                             </td>
                             {isAdmin && (
-                              <td className="py-2.5 px-2 text-center scale-95 space-x-1 whitespace-nowrap print-hide no-print">
+                              <td className="py-2.5 px-2 text-center space-x-1 whitespace-nowrap print-hide no-print">
                                 <button
                                   type="button"
                                   onClick={() => handleStartEditIncome(i)}
-                                  className="p-1 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition cursor-pointer"
+                                  className="p-1.5 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-[#0F213E] transition cursor-pointer"
                                   title="সম্পাদনা"
                                 >
                                   <Edit className="h-3.5 w-3.5" />
@@ -649,7 +654,7 @@ export default function Transactions({
                                 <button
                                   type="button"
                                   onClick={() => setDeleteIncomeItem(i)}
-                                  className="p-1 inline-flex items-center justify-center rounded bg-red-50 hover:bg-red-100 text-red-650 transition cursor-pointer"
+                                  className="p-1.5 inline-flex items-center justify-center rounded bg-red-50 hover:bg-red-100 text-red-600 transition cursor-pointer"
                                   title="মুছে ফেলুন"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -662,7 +667,7 @@ export default function Transactions({
                   ) : (
                     filteredExpenses.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-stone-400 font-light text-stone-500">
+                        <td colSpan={isAdmin ? 5 : 4} className="py-10 text-center text-stone-500 font-light">
                           মেয়াদের উপযুক্ত কোনো ব্যয়ের রেকর্ড পাওয়া যায়নি!
                         </td>
                       </tr>
@@ -672,25 +677,25 @@ export default function Transactions({
                         .sort((a,b) => b.date.localeCompare(a.date))
                         .map((e) => (
                           <tr key={e.id} className="hover:bg-amber-50/10 transition-all">
-                            <td className="py-2.5 px-2 font-sans text-[11px] text-slate-650">{toBanglaNumber(e.date)}</td>
+                            <td className="py-2.5 px-2 font-sans text-[11px] text-slate-600 whitespace-nowrap">{toBanglaNumber(e.date)}</td>
                             <td className="py-2.5 px-2">
-                              <span className="font-bold text-gray-955 block">{e.category}</span>
-                              <span className="text-[10px] text-stone-450 max-w-[150px] truncate block font-light">{e.note}</span>
+                              <span className="font-bold text-[#0F213E] block">{e.category}</span>
+                              <span className="text-[10px] text-stone-500 max-w-[150px] truncate block font-light">{e.note}</span>
                             </td>
                             <td className="py-2.5 px-2 text-center">
-                              <span className="text-[9.5px] font-sans px-2.5 py-0.5 rounded-full font-bold bg-stone-100 text-stone-700 font-medium">
-                                {e.period === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন হিসাব'}
+                              <span className="text-[9.5px] font-sans px-2.5 py-0.5 rounded-full font-medium bg-stone-100 text-stone-700 whitespace-nowrap">
+                                {e.period === 'since_12_march' ? activePeriodLabels.sinceShort : activePeriodLabels.priorShort}
                               </span>
                             </td>
-                            <td className="py-2.5 px-2 text-right font-bold text-red-600 font-sans">
+                            <td className="py-2.5 px-2 text-right font-bold text-red-600 font-sans whitespace-nowrap">
                               {formatBengaliCurrency(e.amount)}
                             </td>
                             {isAdmin && (
-                              <td className="py-2.5 px-2 text-center scale-95 space-x-1 whitespace-nowrap print-hide no-print">
+                              <td className="py-2.5 px-2 text-center space-x-1 whitespace-nowrap print-hide no-print">
                                 <button
                                   type="button"
                                   onClick={() => handleStartEditExpense(e)}
-                                  className="p-1 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-805 transition cursor-pointer"
+                                  className="p-1.5 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-[#0F213E] transition cursor-pointer"
                                   title="সম্পাদনা"
                                 >
                                   <Edit className="h-3.5 w-3.5" />
@@ -698,7 +703,7 @@ export default function Transactions({
                                 <button
                                   type="button"
                                   onClick={() => setDeleteExpenseItem(e)}
-                                  className="p-1 inline-flex items-center justify-center rounded bg-red-50 hover:bg-red-100 text-red-650 transition cursor-pointer"
+                                  className="p-1.5 inline-flex items-center justify-center rounded bg-red-50 hover:bg-red-100 text-red-600 transition cursor-pointer"
                                   title="মুছে ফেলুন"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -711,11 +716,11 @@ export default function Transactions({
                   )}
                 </tbody>
                 <tfoot>
-                  <tr className="border-t border-stone-300 font-bold bg-slate-100 text-xs text-slate-800">
+                  <tr className="border-t border-stone-300 font-bold bg-[#F3F6FA] text-xs text-[#0F213E]">
                     <td colSpan={3} className="py-2.5 px-2 text-right font-bold">
                       {activeTab === 'income' ? 'সর্বমোট আয় আদায় (চলতি মেয়াদে):' : 'সর্বমোট পরিচালন ব্যয় (চলতি মেয়াদে):'}
                     </td>
-                    <td className={`py-2.5 px-2 text-right font-mono text-sm font-bold ${activeTab === 'income' ? 'text-emerald-850' : 'text-red-600'}`}>
+                    <td className={`py-2.5 px-2 text-right font-mono text-sm font-bold ${activeTab === 'income' ? 'text-[#0F213E]' : 'text-red-600'}`}>
                       {formatBengaliCurrency(activeTab === 'income' ? totalIncomeSum : totalExpenseSum)}
                     </td>
                     {isAdmin && <td className="py-2.5 px-2 print-hide no-print"></td>}
@@ -746,11 +751,11 @@ export default function Transactions({
               initial={{ scale: 0.95, opacity: 0, y: 15 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              className="relative bg-white rounded-2xl border border-stone-150 shadow-2xl max-w-md w-full overflow-hidden p-6 z-10 font-sans text-stone-800"
+              className="relative bg-white rounded-2xl border border-stone-200 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 z-10 font-sans text-stone-800"
             >
-              <div className="pb-3 border-b border-stone-150 flex items-center justify-between mb-4">
+              <div className="pb-3 border-b border-stone-200 flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Edit className="h-5 w-5 text-emerald-750" />
+                  <Edit className="h-5 w-5 text-[#0F213E]" />
                   <h3 className="text-sm font-extrabold text-stone-900">আয় খতিয়ান সংশোধন ✏️</h3>
                 </div>
                 <button
@@ -785,7 +790,7 @@ export default function Transactions({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-stone-600 block mb-1">টাকার পরিমাণ *</label>
                     <input
@@ -818,24 +823,24 @@ export default function Transactions({
                       onClick={() => setEditIncPeriod('since_12_march')}
                       className={`py-2 px-2.5 rounded-lg text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
                         editIncPeriod === 'since_12_march'
-                          ? 'bg-amber-100 border-amber-400 text-amber-955'
+                          ? 'bg-amber-100 border-amber-400 text-amber-950'
                           : 'bg-stone-50 text-stone-600 border-stone-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight font-bold">১২ মার্চ থেকে</span>
-                      <span className="text-[8px] opacity-80 leading-tight">নতুন হিসাব</span>
+                      <span className="text-[10px] leading-tight font-bold">{activePeriodLabels.sinceShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.sinceDesc}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditIncPeriod('prior')}
                       className={`py-2 px-2.5 rounded-lg text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
                         editIncPeriod === 'prior'
-                          ? 'bg-amber-100 border-amber-400 text-amber-955 font-bold'
+                          ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold'
                           : 'bg-stone-50 text-stone-600 border-stone-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight font-bold">পুরাতন হিসাব</span>
-                      <span className="text-[8px] opacity-80 leading-tight">পূর্বের হিসাব</span>
+                      <span className="text-[10px] leading-tight font-bold">{activePeriodLabels.priorShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.priorDesc}</span>
                     </button>
                   </div>
                 </div>
@@ -860,7 +865,7 @@ export default function Transactions({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition cursor-pointer shadow-md"
+                    className="px-4 py-2 bg-[#0F213E] hover:bg-[#183259] text-white rounded-xl transition cursor-pointer shadow-md"
                   >
                     হালনাগাদ
                   </button>
@@ -879,24 +884,24 @@ export default function Transactions({
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-155 space-y-4 font-sans text-stone-800"
+              className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-200 space-y-4 font-sans text-stone-800"
             >
-              <div className="flex items-center gap-3 text-red-750 pb-2 border-b border-stone-100">
+              <div className="flex items-center gap-3 text-red-700 pb-2 border-b border-stone-100">
                 <Trash2 className="h-5 w-5" />
                 <h3 className="text-sm font-extrabold text-stone-900">আয় ডিলিট নিশ্চিতকরণ 🚨</h3>
               </div>
 
               <p className="text-xs text-stone-600 leading-relaxed font-semibold">
                 আপনি কি নিশ্চিতভাবে এই আয়ের বিবরণীটি মুছে ফেলতে চান? <br />
-                খাতঃ <span className="font-bold text-stone-955">"{deleteIncomeItem.category}"</span> <br />
-                টাকাঃ <span className="font-bold text-red-650">{formatBengaliCurrency(deleteIncomeItem.amount)}</span>
+                খাতঃ <span className="font-bold text-stone-900">"{deleteIncomeItem.category}"</span> <br />
+                টাকাঃ <span className="font-bold text-red-600">{formatBengaliCurrency(deleteIncomeItem.amount)}</span>
               </p>
 
               <div className="flex items-center gap-2 justify-end pt-2">
                 <button
                   type="button"
                   onClick={() => setDeleteIncomeItem(null)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-705 rounded-xl text-[11px] transition cursor-pointer font-bold"
+                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-[11px] transition cursor-pointer font-bold"
                 >
                   বাতিল
                 </button>
@@ -922,11 +927,11 @@ export default function Transactions({
               initial={{ scale: 0.95, opacity: 0, y: 15 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              className="relative bg-white rounded-2xl border border-stone-150 shadow-2xl max-w-md w-full overflow-hidden p-6 z-10 font-sans text-stone-800"
+              className="relative bg-white rounded-2xl border border-stone-200 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 z-10 font-sans text-stone-800"
             >
-              <div className="pb-3 border-b border-stone-150 flex items-center justify-between mb-4">
+              <div className="pb-3 border-b border-stone-200 flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Edit className="h-5 w-5 text-amber-650" />
+                  <Edit className="h-5 w-5 text-[#C6933A]" />
                   <h3 className="text-sm font-extrabold text-stone-900">ব্যয় ভাউচার সংশোধন ✏️</h3>
                 </div>
                 <button
@@ -961,7 +966,7 @@ export default function Transactions({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-stone-600 block mb-1">টাকার পরিমাণ *</label>
                     <input
@@ -994,24 +999,24 @@ export default function Transactions({
                       onClick={() => setEditExpPeriod('since_12_march')}
                       className={`py-2 px-2.5 rounded-lg text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
                         editExpPeriod === 'since_12_march'
-                          ? 'bg-amber-100 border-amber-400 text-amber-955'
+                          ? 'bg-amber-100 border-amber-400 text-amber-950'
                           : 'bg-stone-50 text-stone-600 border-stone-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight font-bold">১২ মার্চ থেকে</span>
-                      <span className="text-[8px] opacity-80 leading-tight">নতুন হিসাব</span>
+                      <span className="text-[10px] leading-tight font-bold">{activePeriodLabels.sinceShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.sinceDesc}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditExpPeriod('prior')}
                       className={`py-2 px-2.5 rounded-lg text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
                         editExpPeriod === 'prior'
-                          ? 'bg-amber-100 border-amber-400 text-amber-955 font-bold'
+                          ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold'
                           : 'bg-stone-50 text-stone-600 border-stone-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight font-bold">পুরাতন হিসাব</span>
-                      <span className="text-[8px] opacity-80 leading-tight">পূর্বের হিসাব</span>
+                      <span className="text-[10px] leading-tight font-bold">{activePeriodLabels.priorShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.priorDesc}</span>
                     </button>
                   </div>
                 </div>
@@ -1036,7 +1041,7 @@ export default function Transactions({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl transition cursor-pointer shadow-md"
+                    className="px-4 py-2 bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] font-extrabold rounded-xl transition cursor-pointer shadow-md"
                   >
                     হালনাগাদ
                   </button>
@@ -1055,31 +1060,31 @@ export default function Transactions({
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-155 space-y-4 font-sans text-stone-800"
+              className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-200 space-y-4 font-sans text-stone-800"
             >
-              <div className="flex items-center gap-3 text-red-750 pb-2 border-b border-stone-100">
+              <div className="flex items-center gap-3 text-red-700 pb-2 border-b border-stone-100">
                 <Trash2 className="h-5 w-5" />
                 <h3 className="text-sm font-extrabold text-stone-900">ব্যয় ডিলিট নিশ্চিতকরণ 🚨</h3>
               </div>
 
               <p className="text-xs text-stone-600 leading-relaxed font-semibold">
                 আপনি কি নিশ্চিতভাবে এই ব্যয়ের ভাউচার রেকর্ড বিবরণীটি মুছে ফেলতে চান? <br />
-                খাতঃ <span className="font-bold text-stone-955">"{deleteExpenseItem.category}"</span> <br />
-                টাকাঃ <span className="font-bold text-red-650">{formatBengaliCurrency(deleteExpenseItem.amount)}</span>
+                খাতঃ <span className="font-bold text-stone-900">"{deleteExpenseItem.category}"</span> <br />
+                টাকাঃ <span className="font-bold text-red-600">{formatBengaliCurrency(deleteExpenseItem.amount)}</span>
               </p>
 
               <div className="flex items-center gap-2 justify-end pt-2">
                 <button
                   type="button"
                   onClick={() => setDeleteExpenseItem(null)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-705 rounded-xl text-[11px] transition cursor-pointer font-bold"
+                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-[11px] transition cursor-pointer font-bold"
                 >
                   বাতিল
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDeleteExpense}
-                  className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white rounded-xl text-[11px] transition cursor-pointer shadow-md font-bold"
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-[11px] transition cursor-pointer shadow-md font-bold"
                 >
                   মুছে ফেলুন
                 </button>

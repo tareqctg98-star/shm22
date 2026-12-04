@@ -15,7 +15,7 @@ import {
   enableMultiTabIndexedDbPersistence
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Member, DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, BankTransaction, UserVisitLog } from './types';
+import { Member, DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, BankTransaction, UserVisitLog, PeriodLabelsConfig } from './types';
 import { 
   initialMembers, 
   initialDeposits, 
@@ -478,6 +478,16 @@ export async function saveLogoToFirestore(logoBase64: string) {
   const path = 'system_config/association_logo';
   try {
     await setDoc(doc(db, 'system_config', 'association_logo'), { logoBase64 });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// 9. Custom Accounting Period Labels Syncing
+export async function savePeriodLabelsToFirestore(labels: PeriodLabelsConfig) {
+  const path = 'system_config/period_labels';
+  try {
+    await setDoc(doc(db, 'system_config', 'period_labels'), cleanUndefined(labels));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

@@ -81,3 +81,15 @@ export interface UserVisitLog {
   date: string;
   userAgent: string;
 }
+
+export interface PeriodLabelsConfig {
+  allTitle: string;
+  allShort: string;
+  priorTitle: string;
+  priorShort: string;
+  priorDesc: string;
+  sinceTitle: string;
+  sinceShort: string;
+  sinceDesc: string;
+  updatedAt?: string;
+}

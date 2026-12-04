@@ -87,9 +87,24 @@ service cloud.firestore {
              data.note is string && data.note.size() <= 500;
     }
 
+    function isValidPeriodLabels(data) {
+      return data.keys().hasAll(['allTitle', 'allShort', 'priorTitle', 'priorShort', 'priorDesc', 'sinceTitle', 'sinceShort', 'sinceDesc']) &&
+             data.keys().size() <= 9 &&
+             data.allTitle is string && data.allTitle.size() > 0 && data.allTitle.size() <= 120 &&
+             data.allShort is string && data.allShort.size() > 0 && data.allShort.size() <= 60 &&
+             data.priorTitle is string && data.priorTitle.size() > 0 && data.priorTitle.size() <= 120 &&
+             data.priorShort is string && data.priorShort.size() > 0 && data.priorShort.size() <= 60 &&
+             data.priorDesc is string && data.priorDesc.size() <= 150 &&
+             data.sinceTitle is string && data.sinceTitle.size() > 0 && data.sinceTitle.size() <= 120 &&
+             data.sinceShort is string && data.sinceShort.size() > 0 && data.sinceShort.size() <= 60 &&
+             data.sinceDesc is string && data.sinceDesc.size() <= 150 &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 60));
+    }
+
     function isValidSystemConfig(data) {
       return (data.keys().hasAll(['seeded']) && data.keys().size() == 1 && data.seeded is bool) ||
-             (data.keys().hasAll(['logoBase64']) && data.keys().size() <= 2);
+             (data.keys().hasAll(['logoBase64']) && data.keys().size() <= 2) ||
+             isValidPeriodLabels(data);
     }
 
     function isValidUserVisitLog(data) {

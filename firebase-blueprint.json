@@ -102,6 +102,23 @@
         "userAgent": { "type": "string" }
       },
       "required": ["id", "userRole", "userId", "userName", "date", "userAgent"]
+    },
+    "PeriodLabels": {
+      "title": "PeriodLabels",
+      "description": "Customizable accounting period titles and labels",
+      "type": "object",
+      "properties": {
+        "allTitle": { "type": "string" },
+        "allShort": { "type": "string" },
+        "priorTitle": { "type": "string" },
+        "priorShort": { "type": "string" },
+        "priorDesc": { "type": "string" },
+        "sinceTitle": { "type": "string" },
+        "sinceShort": { "type": "string" },
+        "sinceDesc": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["allTitle", "allShort", "priorTitle", "priorShort", "priorDesc", "sinceTitle", "sinceShort", "sinceDesc"]
     }
   },
   "firestore": {
@@ -132,6 +149,10 @@
     "userVisitLogs/{logId}": {
       "schema": "UserVisitLog",
       "description": "Admin and user panel access visit logs"
+    },
+    "system_config/{configId}": {
+      "schema": "PeriodLabels",
+      "description": "Global system configuration documents (seeded status, association logo, custom period labels)"
     }
   }
 }

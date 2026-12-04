@@ -22,6 +22,10 @@ import {
   Award,
   ShieldCheck,
   Eye,
+  EyeOff,
+  Maximize2,
+  Minimize2,
+  FileText,
   Trash2,
   Image as ImageIcon,
   Coins,
@@ -31,8 +35,8 @@ import {
   X
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { Member, DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, PeriodType } from '../types';
-import { formatBengaliCurrency, toBanglaNumber, calculateSummary, getAppLanguage, getDigitalIdForMember, downloadElementAsImage } from '../utils';
+import { Member, DepositTransaction, LoanTransaction, IncomeTransaction, ExpenseTransaction, PeriodType, PeriodLabelsConfig } from '../types';
+import { formatBengaliCurrency, toBanglaNumber, calculateSummary, getAppLanguage, getDigitalIdForMember, downloadElementAsImage, getPeriodLabels } from '../utils';
 const shmLogo = typeof window !== 'undefined' ? (localStorage.getItem('sh_custom_logo') || '/icon.svg') : '/icon.svg';
 
 interface MembersProps {
@@ -50,17 +54,18 @@ interface MembersProps {
   onUpdateDeposit: (id: string, updatedData: any) => void;
   onDeleteDeposit: (id: string) => void;
   selectedPeriod: 'all' | PeriodType;
-  setActiveTab?: (tab: 'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports') => void;
+  periodLabels?: PeriodLabelsConfig;
+  setActiveTab?: (tab: 'dashboard' | 'members' | 'loans' | 'transactions' | 'bank' | 'reports' | 'data_manager' | 'settings') => void;
   userRole?: 'admin' | 'member' | null;
 }
 
 const PRESET_GRADIENTS = [
-  { id: 'g-emerald', name: 'শ্যামল বাংলা', class: 'from-emerald-600 to-green-900 text-white' },
-  { id: 'g-gold', name: 'সোহরাওয়ার্দী গোল্ড', class: 'from-amber-500 to-amber-700 text-white' },
-  { id: 'g-teal', name: 'যমুনা নীল', class: 'from-teal-600 to-cyan-950 text-white' },
-  { id: 'g-crimson', name: 'অগ্নিবীণা', class: 'from-rose-600 to-red-950 text-white' },
-  { id: 'g-purple', name: 'পার্পল ভেলভেট', class: 'from-purple-600 to-indigo-950 text-white' },
-  { id: 'g-slate', name: 'স্লেট মেটাল', class: 'from-slate-600 to-zinc-900 text-white' }
+  { id: 'g-navy', name: 'রয়্যাল নেভি', class: 'from-[#0F213E] to-[#1A3561] text-[#D8A24A]' },
+  { id: 'g-gold', name: 'সোহরাওয়ার্দী গোল্ড', class: 'from-[#C6933A] to-[#8C6219] text-white' },
+  { id: 'g-emerald', name: 'শ্যামল বাংলা', class: 'from-emerald-700 to-emerald-950 text-white' },
+  { id: 'g-teal', name: 'যমুনা নীল', class: 'from-teal-700 to-cyan-950 text-white' },
+  { id: 'g-crimson', name: 'অগ্নিবীণা', class: 'from-rose-700 to-red-950 text-white' },
+  { id: 'g-slate', name: 'স্লেট মেটাল', class: 'from-slate-700 to-zinc-900 text-white' }
 ];
 
 const cleanAndConvertDigits = (val: string) => {
@@ -92,18 +97,17 @@ export default function Members({
   onUpdateDeposit,
   onDeleteDeposit,
   selectedPeriod,
+  periodLabels,
   setActiveTab,
   userRole
 }: MembersProps) {
   // Local UI State
+  const activePeriodLabels = periodLabels || getPeriodLabels();
   const isAdmin = userRole ? userRole === 'admin' : (typeof window !== 'undefined' && localStorage.getItem('sh_user_role') === 'admin');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(members[0]?.id || null);
   const [viewMode, setViewMode] = useState<'split' | 'profile'>('split');
-  
-  // Tab within full profile view
-  const [activeProfileTab, setActiveProfileTab] = useState<'passbook' | 'loans' | 'posting' | 'idcard'>('passbook');
 
   // Form State for creating new Member
   const [isRegisterFormOpen, setIsRegisterFormOpen] = useState(false);
@@ -176,6 +180,48 @@ export default function Members({
   // Profile Card Modal
   const [isCardPreviewOpen, setIsCardPreviewOpen] = useState(false);
   const [isStatementPreviewOpen, setIsStatementPreviewOpen] = useState(false);
+
+  // Passbook A4 Stage & "লভ্যাংশ ও বকেয়া" Visibility / Export Permission States
+  const [showProfitAndDueInPassbook, setShowProfitAndDueInPassbook] = useState(true);
+  const [exportPermissionModal, setExportPermissionModal] = useState<{ format: 'png' | 'pdf' } | null>(null);
+  const [pendingProfitChoice, setPendingProfitChoice] = useState(true);
+  const [isExportingImage, setIsExportingImage] = useState(false);
+  const [a4FitToScreen, setA4FitToScreen] = useState(true);
+  const [a4StageWidth, setA4StageWidth] = useState(820);
+  const [a4SheetHeight, setA4SheetHeight] = useState(1123);
+  const passbookStageRef = useRef<HTMLDivElement>(null);
+  const a4SheetRef = useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (viewMode !== 'profile') return;
+    const measure = () => {
+      if (passbookStageRef.current) {
+        setA4StageWidth(passbookStageRef.current.clientWidth);
+      }
+      if (a4SheetRef.current) {
+        setA4SheetHeight(Math.max(1123, a4SheetRef.current.scrollHeight));
+      }
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      if (passbookStageRef.current) ro.observe(passbookStageRef.current);
+      if (a4SheetRef.current) ro.observe(a4SheetRef.current);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+      if (ro) ro.disconnect();
+    };
+  }, [viewMode, selectedMemberId, showProfitAndDueInPassbook, selectedPeriod, deposits.length, loans.length]);
+
+  const a4Scale =
+    a4FitToScreen && a4StageWidth > 0 && a4StageWidth < 810
+      ? Math.max(0.32, (a4StageWidth - 16) / 794)
+      : 1;
 
   // Posting Transaction Modal
   const [isPostingModalOpen, setIsPostingModalOpen] = useState(false);
@@ -378,8 +424,9 @@ export default function Members({
   // Find currently selected member details
   const selectedMember = members.find(m => m.id === selectedMemberId);
 
-  // Calculate dynamic member loans
+  // Calculate dynamic member loans (all-time for outstanding balance + period-filtered for passbook view)
   const selectedMemberLoans = loans.filter(l => l.memberId === selectedMemberId);
+  const periodMemberLoans = selectedMemberLoans.filter(l => selectedPeriod === 'all' || l.period === selectedPeriod);
   const memberTotalLoanGiven = selectedMemberLoans
     .filter(l => l.type === 'give')
     .reduce((sum, item) => sum + item.amount, 0);
@@ -415,6 +462,63 @@ export default function Members({
     .reduce((sum, item) => sum + item.amount, 0) : 0;
 
   const memberBalanceAll = memberTotalInflowAll - memberTotalOutflowAll;
+
+  // Build unified chronological passbook rows combining deposits & period-filtered one-time loans
+  const unifiedPassbookRows = (() => {
+    type PassbookEntry =
+      | { kind: 'deposit'; id: string; date: string; description: string; depositAmt: number; returnAmt: number; loanAmt: number; loanRecAmt: number; period: PeriodType; rawDeposit: DepositTransaction }
+      | { kind: 'loan'; id: string; date: string; description: string; depositAmt: number; returnAmt: number; loanAmt: number; loanRecAmt: number; period: PeriodType; rawLoan: LoanTransaction };
+
+    const entries: PassbookEntry[] = [
+      ...selectedMemberDeposits.map((d) => ({
+        kind: 'deposit' as const,
+        id: `dep-${d.id}`,
+        date: d.date,
+        description: d.note || (d.type === 'deposit' ? 'সঞ্চয় জমা' : 'সঞ্চয় ফেরত'),
+        depositAmt: d.type === 'deposit' ? d.amount : 0,
+        returnAmt: d.type === 'return' ? d.amount : 0,
+        loanAmt: 0,
+        loanRecAmt: 0,
+        period: d.period,
+        rawDeposit: d
+      })),
+      ...periodMemberLoans.map((l) => ({
+        kind: 'loan' as const,
+        id: `loan-${l.id}`,
+        date: l.date,
+        description:
+          l.note ||
+          (l.type === 'give' ? 'এককালীন ঋণ প্রদান' : 'এককালীন ঋণ ফেরত পরিশোধ'),
+        depositAmt: 0,
+        returnAmt: 0,
+        loanAmt: l.type === 'give' ? l.amount : 0,
+        loanRecAmt: l.type === 'receive' ? l.amount : 0,
+        period: l.period,
+        rawLoan: l
+      }))
+    ];
+
+    entries.sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      // Show savings entries before loans on same day for neat balance flow
+      if (a.kind !== b.kind) return a.kind === 'deposit' ? -1 : 1;
+      return a.id.localeCompare(b.id);
+    });
+
+    let runningSavings = 0;
+    return entries.map((entry) => {
+      runningSavings += entry.depositAmt - entry.returnAmt;
+      return { ...entry, balance: runningSavings };
+    });
+  })();
+
+  const periodLoanDisbursed = periodMemberLoans
+    .filter(l => l.type === 'give')
+    .reduce((sum, l) => sum + l.amount, 0);
+  const periodLoanRecovered = periodMemberLoans
+    .filter(l => l.type === 'receive')
+    .reduce((sum, l) => sum + l.amount, 0);
 
   // Proportional Profit calculation: (member deposit / association total deposits) * association net profit
   const currentMemberDeposit = selectedPeriod === 'all' ? memberBalanceAll : memberBalance;
@@ -561,14 +665,14 @@ export default function Members({
         amount,
         date: depDate,
         period: depPeriod,
-        note: depNote.trim() || (loanType === 'give' ? 'সমিতি হতে ঋণ প্রদান' : 'ঋণের কিস্তি বা আংশিক আদায়')
+        note: depNote.trim() || (loanType === 'give' ? 'এককালীন ঋণ প্রদান' : 'ঋণ ফেরত পরিশোধ')
       });
 
       // Reset fields
       setDepAmount('');
       setDepNote('');
       setIsPostingModalOpen(false);
-      triggerNotification(loanType === 'give' ? 'ঋণ প্রদান সফলভাবে পোস্টিং হয়েছে!' : 'ঋণ ফেরত আদায় সফলভাবে পোস্টিং হয়েছে!', 'success');
+      triggerNotification(loanType === 'give' ? 'এককালীন ঋণ প্রদান সফলভাবে পোস্টিং হয়েছে!' : 'ঋণ ফেরত পরিশোধ সফলভাবে পোস্টিং হয়েছে!', 'success');
       return;
     }
 
@@ -613,12 +717,12 @@ export default function Members({
 
   const renderAvatar = (member: Member, sizeClass = "h-14 w-14 font-bold text-lg") => {
     const isGradient = !member.avatarUrl || member.avatarUrl.startsWith('g-');
-    const gradId = member.avatarUrl || 'g-emerald';
+    const gradId = member.avatarUrl || 'g-navy';
     const preset = PRESET_GRADIENTS.find(p => p.id === gradId) || PRESET_GRADIENTS[0];
 
     if (isGradient) {
       return (
-        <div className={`rounded-xl flex items-center justify-center shrink-0 shadow-inner gradient-radial bg-gradient-to-br ${preset.class} ${sizeClass}`}>
+        <div className={`rounded-xl flex items-center justify-center shrink-0 shadow-inner bg-gradient-to-br ${preset.class} ${sizeClass}`}>
           {getInitials(member.name)}
         </div>
       );
@@ -628,44 +732,107 @@ export default function Members({
           src={member.avatarUrl} 
           alt={member.name}
           referrerPolicy="no-referrer"
-          className={`rounded-xl object-cover shrink-0 border border-emerald-100 shadow-md ${sizeClass}`}
+          className={`rounded-xl object-cover shrink-0 border border-[#C6933A]/50 shadow-md ${sizeClass}`}
         />
       );
     }
   };
 
-  // Full Screen Member Profile Panel View layout
+  // Format YYYY-MM-DD to DD/MM/YYYY in Bangla digits for passbook clarity
+  const formatPassbookDate = (dateStr: string) => {
+    if (!dateStr) return '—';
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      return `${toBanglaNumber(parts[2])}/${toBanglaNumber(parts[1])}/${toBanglaNumber(parts[0])}`;
+    }
+    return toBanglaNumber(dateStr);
+  };
+
+  const formatPassbookAmount = (amount: number) => {
+    if (!amount || amount <= 0) return '–';
+    return formatBengaliCurrency(amount);
+  };
+
+  const openExportPermission = (format: 'png' | 'pdf') => {
+    setPendingProfitChoice(showProfitAndDueInPassbook);
+    setExportPermissionModal({ format });
+  };
+
+  const handleNativePrintPassbook = (includeProfitAndDue: boolean = showProfitAndDueInPassbook) => {
+    setShowProfitAndDueInPassbook(includeProfitAndDue);
+    setExportPermissionModal(null);
+    setIsStatementPreviewOpen(false);
+    setTimeout(() => {
+      window.print();
+    }, 160);
+  };
+
+  const handleConfirmExportWithPermission = async (targetFormat: 'png' | 'pdf') => {
+    if (!selectedMember) return;
+    const includeProfitAndDue = pendingProfitChoice;
+    setShowProfitAndDueInPassbook(includeProfitAndDue);
+
+    if (targetFormat === 'pdf') {
+      handleNativePrintPassbook(includeProfitAndDue);
+      return;
+    }
+
+    setIsExportingImage(true);
+    try {
+      // Wait for React DOM paint so the updated "লভ্যাংশ ও বকেয়া" choice reflects in the A4 capture
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      const suffix = includeProfitAndDue ? '' : '_গোপন';
+      await downloadElementAsImage(
+        'member-passbook-sheet',
+        `সদস্য_পাসবই_A4_${selectedMember.name}${suffix}`,
+        { width: 794, minHeight: 1123 }
+      );
+      setExportPermissionModal(null);
+      triggerNotification('উচ্চ রেজোলিউশনের পাসবই ছবি (PNG) সফলভাবে ডাউনলোড হয়েছে!', 'success');
+    } catch (err) {
+      console.error(err);
+      triggerNotification('ছবি ডাউনলোড করতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setIsExportingImage(false);
+    }
+  };
+
+  // Full Screen Member Profile Passbook Sheet layout (Always rendered on A4 Portrait Page 794x1123px)
   const renderProfileFullScreen = () => {
     if (!selectedMember) return null;
 
+    const now = new Date();
+    const printDateStr = `${toBanglaNumber(String(now.getDate()).padStart(2, '0'))}/${toBanglaNumber(String(now.getMonth() + 1).padStart(2, '0'))}/${toBanglaNumber(now.getFullYear())} ইং`;
+    const netClaimValue = memberBalanceAll + roundedProfit - memberOutstandingLoan;
+
     return (
-      <motion.div 
-        initial={{ opacity: 0, x: 20 }}
-        animate={{ opacity: 1, x: 0 }}
-        exit={{ opacity: 0, x: -20 }}
-        className="space-y-6"
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -10 }}
+        className="space-y-5"
       >
-        {/* Profile Back and Header Action Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-emerald-900/10 pb-4">
-          <div className="flex items-center gap-3">
+        {/* Top Control Toolbar (Non-Print) */}
+        <div className="print-hide flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-[#E2E7F0] shadow-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
+              type="button"
               onClick={() => {
                 setViewMode('split');
                 setIsEditingProfile(false);
               }}
-              className="p-2 bg-white hover:bg-emerald-50 text-emerald-800 rounded-xl border border-emerald-200/80 transition shadow-xs cursor-pointer flex items-center gap-1 text-xs font-bold"
+              className="py-2 px-3 bg-[#F7F5EE] hover:bg-[#EFECE1] text-[#0F213E] rounded-xl border border-[#CBD5E1] transition cursor-pointer flex items-center gap-1.5 text-xs font-extrabold shrink-0"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4 text-[#C6933A]" />
               <span>তালিকায় ফিরুন</span>
             </button>
-            <div className="h-6 w-[1px] bg-emerald-200 hidden sm:block"></div>
-            <div>
-              <h2 className="text-md sm:text-lg font-extrabold text-emerald-950 flex items-center gap-2">
-                <Award className="h-5 w-5 text-amber-500" />
-                সদস্য খতিয়ান পাসবই ও প্রোফাইল
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-[#0F213E] flex items-center gap-1.5 truncate">
+                <Award className="h-4.5 w-4.5 text-[#C6933A] shrink-0" />
+                <span className="truncate">সদস্য পাসবই ও প্রোফাইল</span>
               </h2>
-              <p className="text-[10px] text-stone-500 font-sans leading-none mt-1">
-                আইডি: {toBanglaNumber(selectedMember.id)} | নাম: {selectedMember.name}
+              <p className="text-[11px] text-slate-500 font-sans truncate">
+                আইডি: {toBanglaNumber(selectedMember.id)} · {selectedMember.name}
               </p>
             </div>
           </div>
@@ -673,533 +840,567 @@ export default function Members({
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
               <button
+                type="button"
                 onClick={() => setIsPostingModalOpen(true)}
-                className="py-2 px-3 sm:px-4 rounded-lg text-xs font-extrabold bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-900 transition-all cursor-pointer flex items-center gap-1.5 shadow-md active:scale-95 shrink-0"
+                className="py-2 px-3 rounded-xl text-xs font-extrabold bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95 shrink-0"
               >
-                <PlusCircle className="h-4.5 w-4.5 text-amber-300" />
+                <PlusCircle className="h-4 w-4" />
                 <span>লেনদেন পোস্টিং</span>
               </button>
             )}
 
             <button
+              type="button"
               onClick={() => setIsCardPreviewOpen(true)}
-              className="py-2 px-3 rounded-lg text-xs font-bold bg-amber-500 text-stone-950 border border-amber-600 hover:bg-amber-400 transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+              className="py-2 px-3 rounded-xl text-xs font-bold bg-[#F7F5EE] hover:bg-[#EFECE1] text-[#0F213E] border border-[#CBD5E1] transition cursor-pointer flex items-center gap-1.5 shrink-0"
             >
-              <CreditCard className="h-4.5 w-4.5" />
-              <span>ডিজিটাল আইডি কার্ড</span>
+              <CreditCard className="h-4 w-4 text-[#C6933A]" />
+              <span>আইডি কার্ড</span>
             </button>
-            
+
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => (isEditingProfile ? setIsEditingProfile(false) : handleStartEditProfile())}
+                  className="py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-[#0F213E] transition cursor-pointer flex items-center gap-1.5 shrink-0"
+                >
+                  <Edit className="h-3.5 w-3.5" />
+                  <span>{isEditingProfile ? 'সম্পাদনা বন্ধ' : 'তথ্য সংশোধন'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsDeleteConfirmOpen(true)}
+                  className="py-2 px-2.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition cursor-pointer flex items-center gap-1 shrink-0"
+                  title="সদস্য মুছে ফেলুন"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">মুছুন</span>
+                </button>
+              </>
+            )}
+
             <button
-              onClick={() => setIsStatementPreviewOpen(true)}
-              className="py-2 px-3 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white border border-amber-700 hover:shadow-md transition-all cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-95 shrink-0"
+              type="button"
+              onClick={() => openExportPermission('png')}
+              className="py-2 px-3 rounded-xl text-xs font-bold bg-[#0F213E] hover:bg-[#1A3561] text-white transition cursor-pointer flex items-center gap-1.5 shadow-xs shrink-0"
             >
-              <Printer className="h-4 w-4 text-emerald-100" />
-              <span>পিডিএফ ও প্রিন্ট স্টেটমেন্ট</span>
+              <ImageIcon className="h-4 w-4 text-[#D8A24A]" />
+              <span>ছবি (PNG)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openExportPermission('pdf')}
+              className="py-2 px-3 rounded-xl text-xs font-bold bg-[#162C4E] hover:bg-[#0F213E] text-[#D8A24A] border border-[#C6933A]/40 transition cursor-pointer flex items-center gap-1.5 shadow-xs shrink-0"
+              title="নেটিভ প্রিন্ট ও ভেক্টর PDF (A4 পোর্ট্রেট)"
+            >
+              <Printer className="h-4 w-4" />
+              <span>নেটিভ প্রিন্ট / PDF</span>
             </button>
           </div>
         </div>
 
-        {/* Profile Main Visual Content */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          
-          {/* Left Column (Personal Dossier) - lg:col-span-4 */}
-          <div className="lg:col-span-4 space-y-6">
-            
-            {/* Identity Photo & Control Card */}
-            <div className="bg-white rounded-2xl shadow-md border border-emerald-100 overflow-hidden relative">
-              <div className="h-16 bg-gradient-to-r from-emerald-800 to-green-950"></div>
-              
-              <div className="p-5 flex flex-col items-center -mt-10 relative z-10">
-                {/* Photo Display slot */}
-                <div className="relative group">
-                  {renderAvatar(selectedMember, "h-28 w-28 border-4 border-white shadow-xl rounded-2xl")}
-                  
-                  {/* Small round color swatches in the top-left corner of the avatar if there's no custom photo */}
-                  {(!selectedMember.avatarUrl || selectedMember.avatarUrl.startsWith('g-')) && (
-                    <div className="absolute top-1.5 left-1.5 flex flex-col gap-1.5 bg-white/95 backdrop-blur-md p-1 rounded-xl shadow-md border border-stone-100 z-20">
-                      {PRESET_GRADIENTS.map((p) => {
-                        const isSelected = selectedMember.avatarUrl === p.id || (!selectedMember.avatarUrl && p.id === 'g-emerald');
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => handleSetPresetGradient(p.id)}
-                            className={`w-3.5 h-3.5 rounded-full bg-gradient-to-br ${p.class} border transition-all cursor-pointer hover:scale-125 focus:outline-hidden ${
-                              isSelected ? 'border-amber-500 scale-110 ring-2 ring-amber-400' : 'border-stone-300'
-                            }`}
-                            title={p.name}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
+        {/* Inline Profile Editor Block (Admin Only) */}
+        {isAdmin && isEditingProfile && (
+          <div className="print-hide bg-white rounded-2xl border-2 border-[#C6933A]/50 p-4 sm:p-5 shadow-sm space-y-4 max-w-5xl mx-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-xs sm:text-sm font-extrabold text-[#0F213E] flex items-center gap-1.5">
+                <User className="h-4 w-4 text-[#C6933A]" />
+                সদস্যের ব্যক্তিগত তথ্য হালনাগাদ
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveProfile}
+                  className="text-xs bg-[#0F213E] hover:bg-[#1A3561] px-3 py-1.5 text-white font-bold rounded-lg transition cursor-pointer flex items-center gap-1"
+                >
+                  <Check className="h-3.5 w-3.5 text-[#D8A24A]" /> সংরক্ষণ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingProfile(false)}
+                  className="text-xs bg-slate-100 hover:bg-slate-200 px-3 py-1.5 text-slate-700 font-bold rounded-lg transition cursor-pointer"
+                >
+                  বাতিল
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">সদস্যের নাম *</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white font-semibold"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">মোবাইল নম্বর *</label>
+                <input
+                  type="tel"
+                  value={editMobile}
+                  onChange={(e) => setEditMobile(e.target.value)}
+                  className="w-full font-sans px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white font-semibold"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">ঠিকানা / গ্রাম</label>
+                <input
+                  type="text"
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white font-semibold"
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
-                  {/* Photo Edit upload Floating Camera Button */}
+        {/* A4 Page Presentation Stage (Always A4 Portrait 210mm x 297mm / 794px x 1123px with 12mm safe margin) */}
+        <div
+          ref={passbookStageRef}
+          className="a4-stage-backdrop bg-[#EAEEF5]/70 border border-[#D4DCE8] rounded-2xl p-2 sm:p-5 space-y-3"
+        >
+          {/* A4 Stage Quick Controls */}
+          <div className="print-hide flex flex-wrap items-center justify-between gap-2 max-w-[794px] mx-auto text-xs">
+            <span className="text-[11px] font-bold text-[#0C2B57] flex items-center gap-1.5">
+              <FileText className="h-3.5 w-3.5 text-[#C6933A]" />
+              <span>A4 পৃষ্ঠা ফরম্যাট (২১০ × ২৯৭ মি.মি.)</span>
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowProfitAndDueInPassbook((prev) => !prev)}
+                className={`py-1.5 px-3 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                  showProfitAndDueInPassbook
+                    ? 'bg-white border-[#CBD5E1] text-[#0C2B57] hover:bg-slate-50'
+                    : 'bg-[#0F213E] border-[#0F213E] text-[#F2C97D]'
+                }`}
+              >
+                {showProfitAndDueInPassbook ? (
+                  <>
+                    <Eye className="h-3.5 w-3.5 text-[#C6933A]" />
+                    <span>লভ্যাংশ ও বকেয়া: দেখানো হচ্ছে</span>
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5 text-[#D8A24A]" />
+                    <span>লভ্যাংশ ও বকেয়া: হাইড করা</span>
+                  </>
+                )}
+              </button>
+
+              {a4StageWidth < 810 && (
+                <button
+                  type="button"
+                  onClick={() => setA4FitToScreen((prev) => !prev)}
+                  className="py-1.5 px-3 rounded-lg bg-white border border-[#CBD5E1] text-[#0C2B57] text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  {a4FitToScreen ? (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5 text-[#C6933A]" />
+                      <span>পূর্ণ সাইজ (১০০%)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5 text-[#C6933A]" />
+                      <span>স্ক্রিন ফিট A4</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Horizontal scroll container when user zooms to 100% on narrow screens */}
+          <div className={`a4-stage-scroll ${a4Scale < 1 ? 'overflow-hidden flex justify-center' : 'overflow-x-auto pb-1'}`}>
+            <div
+              style={{
+                width: a4Scale < 1 ? `${Math.round(794 * a4Scale)}px` : '794px',
+                height: a4Scale < 1 ? `${Math.ceil(a4SheetHeight * a4Scale)}px` : 'auto'
+              }}
+              className="a4-stage-outer mx-auto relative shrink-0"
+            >
+              <div
+                className="a4-scale-wrapper"
+                style={
+                  a4Scale < 1
+                    ? { transform: `scale(${a4Scale})`, transformOrigin: 'top left', width: '794px' }
+                    : { width: '794px' }
+                }
+              >
+                {/* Authentic A4 Portrait Passbook Sheet (794px × 1123px) with 18mm outer white safe print margin */}
+                <div
+                  id="member-passbook-sheet"
+                  ref={a4SheetRef}
+                  className="w-[794px] min-h-[1123px] p-[18mm] box-border bg-white shadow-[0_12px_36px_rgba(12,43,87,0.12)] flex flex-col"
+                >
+                  <div className="passbook-outer-frame w-full min-h-[252mm] h-auto box-border border-[2.5px] border-[#0C2B57] rounded-[20px] p-[5px] bg-white flex flex-col flex-1">
+                    <div className="passbook-inner-frame flex-1 box-border border-[1.5px] border-[#0C2B57] rounded-[15px] px-6 py-5 relative overflow-visible bg-white flex flex-col justify-between">
+                      {/* Subtle Centered Watermark Emblem */}
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.06] overflow-hidden rounded-[16px]">
+                        <img
+                          src={shmLogo}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="w-72 h-72 object-contain"
+                        />
+                      </div>
+
+                      {/* Top & Body Content of A4 Sheet */}
+                      <div className="relative z-10">
+                        {/* Passbook Official Header: Left Logo + Symmetrical Centered Title + Pill */}
+                        <div className="flex flex-row items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                          {/* Left Circular Org Logo */}
+                          <div className="flex items-center justify-center shrink-0">
+                            <div className="h-14 w-14 rounded-full border border-slate-200 p-1 bg-white shadow-xs flex items-center justify-center">
+                              <img
+                                src={shmLogo}
+                                alt="সংগঠনের লোগো"
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full rounded-full object-contain"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Dead-Center Organization Name & Passbook Subtitle Pill */}
+                          <div className="text-center flex-1 space-y-1">
+                            <h1 className="text-[21px] font-bold text-[#0C2B57] leading-[1.4]">
+                              অধ্যক্ষ ছৈয়দ শামশুল হুদা(রা:) স্মৃতি সংসদ
+                            </h1>
+                            <p className="text-xs text-slate-500 font-semibold leading-[1.5]">
+                              সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।
+                            </p>
+                            <div className="pt-1">
+                              <span className="inline-block rounded-full border border-slate-200 bg-[#F8FAFC] px-4 py-1.5 text-xs font-bold text-[#0C2B57] shadow-sm leading-[1.5]">
+                                সদস্যের সঞ্চয়, লভ্যাংশ ও এককালীন ঋণের পাসবই বিবরণী
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Right Empty Balance Spacer for Perfect Symmetrical Centering */}
+                          <div className="w-14 shrink-0" aria-hidden="true" />
+                        </div>
+
+                        {/* Clean 2-Pair (4-Column) Metadata Table — no truncate/overflow:hidden, natural wrapping & extra vertical padding on row 1 */}
+                        <div className="mt-4 border border-[#D8E1EC] rounded-xl overflow-visible bg-white/95">
+                          <table className="passbook-info-grid w-full border-collapse text-xs">
+                            <tbody>
+                              <tr className="passbook-info-row passbook-info-row-first border-b border-[#E5ECF4]">
+                                <td className="passbook-meta-cell text-slate-500 font-medium w-[18%] border-r border-[#E5ECF4] align-top">
+                                  সদস্যের নাম:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[32%] border-r border-[#E5ECF4] align-top">
+                                  {selectedMember.name}
+                                </td>
+                                <td className="passbook-meta-cell text-slate-500 font-medium w-[19%] border-r border-[#E5ECF4] align-top">
+                                  ঠিকানা / সমিতি:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[31%] align-top">
+                                  {selectedMember.address}
+                                </td>
+                              </tr>
+
+                              <tr className="passbook-info-row border-b border-[#E5ECF4]">
+                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                  সদস্য নম্বর:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans border-r border-[#E5ECF4] align-top">
+                                  {toBanglaNumber(selectedMember.id)}
+                                </td>
+                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                  মুদ্রণ তারিখ:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans align-top">
+                                  {printDateStr}
+                                </td>
+                              </tr>
+
+                              <tr className="passbook-info-row border-b border-[#E5ECF4]">
+                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                  হিসাব নম্বর:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans border-r border-[#E5ECF4] align-top">
+                                  {getDigitalIdForMember(selectedMember)}
+                                </td>
+                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                  নিট সঞ্চয় স্থিতি:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans tabular-nums align-top">
+                                  {formatBengaliCurrency(memberBalanceAll)}
+                                </td>
+                              </tr>
+
+                              <tr className="passbook-info-row">
+                                <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                  মোবাইল নম্বর:
+                                </td>
+                                <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4] align-top">
+                                  {toBanglaNumber(selectedMember.mobile)}
+                                </td>
+                                {showProfitAndDueInPassbook ? (
+                                  <>
+                                    <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                      লভ্যাংশ ও বকেয়া:
+                                    </td>
+                                    <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans tabular-nums align-top">
+                                      লভ্যাংশ {formatBengaliCurrency(roundedProfit)}
+                                      {memberOutstandingLoan > 0 ? ` / ঋণ ${formatBengaliCurrency(memberOutstandingLoan)}` : ''}
+                                    </td>
+                                  </>
+                                ) : (
+                                  <>
+                                    <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">
+                                      নিবন্ধন তারিখ:
+                                    </td>
+                                    <td className="passbook-meta-cell passbook-meta-value font-bold text-[#0C2B57] font-sans align-top">
+                                      {formatPassbookDate(selectedMember.createdAt)}
+                                    </td>
+                                  </>
+                                )}
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* Clean 6-Column Rounded Navy Passbook Table */}
+                        <div className="mt-4 overflow-visible rounded-xl border border-[#0C2B57]">
+                          <table className="w-full border-collapse text-[11px]">
+                            <thead>
+                              <tr className="bg-[#0C2B57] text-white text-[11px] font-bold">
+                                <th className="py-2 px-2.5 border-r border-white/15 text-center whitespace-nowrap leading-[1.5]">তারিখ</th>
+                                <th className="py-2 px-2.5 border-r border-white/15 text-right whitespace-nowrap leading-[1.5]">এককালীন ঋণ প্রদান</th>
+                                <th className="py-2 px-2.5 border-r border-white/15 text-right whitespace-nowrap leading-[1.5]">ঋণ ফেরত</th>
+                                <th className="py-2 px-2.5 border-r border-white/15 text-right whitespace-nowrap leading-[1.5]">সঞ্চয় জমা</th>
+                                <th className="py-2 px-2.5 border-r border-white/15 text-right whitespace-nowrap leading-[1.5]">সঞ্চয় ফেরত</th>
+                                <th className="py-2 px-2.5 text-right whitespace-nowrap leading-[1.5]">ব্যালেন্স</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#D6E1EE] text-[#0C2B57] font-sans">
+                              {unifiedPassbookRows.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="py-10 text-center text-slate-400 italic text-xs bg-white leading-[1.6]">
+                                    নির্বাচিত সময়কালে এই সদস্যের কোনো সঞ্চয় বা এককালীন ঋণের লেনদেন পাওয়া যায়নি।
+                                  </td>
+                                </tr>
+                              ) : (
+                                unifiedPassbookRows.map((row, index) => (
+                                  <tr
+                                    key={row.id}
+                                    className={index % 2 === 1 ? 'bg-[#EDF3FA]' : 'bg-white'}
+                                  >
+                                    <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-center whitespace-nowrap font-semibold text-slate-800 leading-[1.5]">
+                                      {formatPassbookDate(row.date)}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums whitespace-nowrap leading-[1.5]">
+                                      {formatPassbookAmount(row.loanAmt)}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums whitespace-nowrap leading-[1.5]">
+                                      {formatPassbookAmount(row.loanRecAmt)}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums whitespace-nowrap leading-[1.5]">
+                                      {formatPassbookAmount(row.depositAmt)}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums whitespace-nowrap leading-[1.5]">
+                                      {formatPassbookAmount(row.returnAmt)}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-right font-extrabold tabular-nums whitespace-nowrap leading-[1.5]">
+                                      {formatBengaliCurrency(row.balance)}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                            <tfoot>
+                              <tr className="bg-[#0C2B57] text-white font-bold text-[11px]">
+                                <td className="py-2 px-2.5 text-center border-r border-white/15 leading-[1.5]">
+                                  সর্বমোট
+                                </td>
+                                <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatPassbookAmount(periodLoanDisbursed)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatPassbookAmount(periodLoanRecovered)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatPassbookAmount(memberTotalDeposited)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatPassbookAmount(memberTotalReturned)}
+                                </td>
+                                <td className="py-2 px-2.5 text-right tabular-nums whitespace-nowrap leading-[1.5]">
+                                  {formatBengaliCurrency(memberBalance)}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Dashed Divider & 2-Column Official Signature Footer Anchored at Bottom of A4 Sheet */}
+                      <div className="relative z-10 border-t border-dashed border-slate-300 mt-8 pt-8 grid grid-cols-2 gap-6 text-center text-[11px] font-bold text-slate-600 leading-[1.6]">
+                        <div>
+                          <div className="w-44 mx-auto border-t border-slate-400 pt-1.5 leading-[1.6]">
+                            হিসাবরক্ষক / কোষাধ্যক্ষের স্বাক্ষর
+                          </div>
+                        </div>
+                        <div>
+                          <div className="w-44 mx-auto border-t border-slate-400 pt-1.5 leading-[1.6]">
+                            সভাপতি / সম্পাদকের স্বাক্ষর
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Print-Hidden Companion Panel: 4-Card Summary + Member Photo + Detailed Notes & Quick Edit */}
+        <div className="print-hide max-w-5xl mx-auto space-y-4">
+          {/* 4-Card Financial Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-[#CBD5E1] bg-white p-3.5 text-center shadow-2xs">
+              <span className="text-[10.5px] text-slate-500 font-bold block">নিট সঞ্চয় স্থিতি</span>
+              <span className="text-sm sm:text-base font-black text-[#0F213E] font-sans tabular-nums block mt-1">
+                {formatBengaliCurrency(memberBalanceAll)}
+              </span>
+            </div>
+            <div className="rounded-xl border border-[#C6933A]/40 bg-[#FDF8EC] p-3.5 text-center shadow-2xs">
+              <span className="text-[10.5px] text-[#8C6219] font-bold block">আনুপাতিক লভ্যাংশ</span>
+              <span className="text-sm sm:text-base font-black text-[#9A6E1C] font-sans tabular-nums block mt-1">
+                {formatBengaliCurrency(roundedProfit)}
+              </span>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5 text-center shadow-2xs">
+              <span className="text-[10.5px] text-red-700 font-bold block">এককালীন ঋণ বকেয়া</span>
+              <span className="text-sm sm:text-base font-black text-red-700 font-sans tabular-nums block mt-1">
+                {formatBengaliCurrency(memberOutstandingLoan)}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[#0F213E] text-white p-3.5 text-center border border-[#C6933A]/50 shadow-2xs">
+              <span className="text-[10.5px] text-[#D8A24A] font-bold block">সদস্যের নিট প্রাপ্যমান</span>
+              <span className="text-sm sm:text-base font-black text-white font-sans tabular-nums block mt-1">
+                {formatBengaliCurrency(netClaimValue)}
+              </span>
+            </div>
+          </div>
+
+          {/* Photo & Detailed Voucher List (Admin Edit / View Descriptions) */}
+          <div className="bg-white rounded-2xl border border-[#E2E7F0] p-4 sm:p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="relative shrink-0">
+                  {renderAvatar(selectedMember, 'h-12 w-12 border border-[#0F213E]/20 rounded-xl shadow-xs')}
                   {isAdmin && (
                     <>
-                      <label 
-                        htmlFor="photo-upload-input" 
-                        className="absolute -bottom-1 -right-1 p-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-full border-2 border-white shadow-lg cursor-pointer transition flex items-center justify-center z-20"
+                      <label
+                        htmlFor="photo-upload-input"
+                        className="absolute -bottom-1.5 -right-1.5 p-1 bg-[#0F213E] hover:bg-[#1A3561] text-[#D8A24A] rounded-full border-2 border-white shadow cursor-pointer transition flex items-center justify-center"
                         title="ছবি পরিবর্তন করুন"
                       >
-                        <Camera className="h-4 w-4 text-amber-300" />
+                        <Camera className="h-3 w-3" />
                       </label>
-                      <input 
-                        id="photo-upload-input" 
-                        type="file" 
-                        accept="image/*" 
-                        ref={fileInputRef} 
-                        onChange={handlePhotoUpload} 
-                        className="hidden" 
+                      <input
+                        id="photo-upload-input"
+                        type="file"
+                        accept="image/*"
+                        ref={fileInputRef}
+                        onChange={handlePhotoUpload}
+                        className="hidden"
                       />
                     </>
                   )}
                 </div>
-
-                <div className="text-center mt-3.5">
-                  <span className="text-[10px] bg-emerald-950/10 text-emerald-900 py-1 px-3 rounded-full font-bold font-sans">
-                    নিবন্ধিত সম্মানিত সদস্য
-                  </span>
-                  <p className="font-extrabold text-md md:text-lg text-emerald-950 mt-1.5 uppercase tracking-wide">
-                    {selectedMember.name}
-                  </p>
-                  <p className="text-xs text-stone-500 font-sans mt-0.5">
-                    ID: {toBanglaNumber(selectedMember.id)}
+                <div>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#0F213E]">
+                    সদস্যের লেনদেনের বিস্তারিত বিবরণ ও সংশোধন ({toBanglaNumber(unifiedPassbookRows.length)} টি)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-sans">
+                    প্রতিটি এন্ট্রির বিবরণ/নোট দেখুন এবং প্রয়োজনে এডিট বা ডিলিট করুন।
                   </p>
                 </div>
               </div>
-            </div>
 
-            {/* Editable Profile Information Block */}
-            <div className="bg-white rounded-xl shadow-md border border-emerald-100 p-5">
-              <div className="flex items-center justify-between border-b border-stone-100 pb-2 mb-4">
-                <h3 className="text-xs font-bold text-emerald-950 uppercase tracking-wider flex items-center gap-1">
-                  <User className="h-4 w-4 text-emerald-600" />
-                  সদস্যের ব্যক্তিগত পরিচিতি
-                </h3>
-                
-                {isAdmin && (!isEditingProfile ? (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={handleStartEditProfile}
-                      className="text-[10px] bg-emerald-50 hover:bg-emerald-150/80 px-2.5 py-1 text-emerald-700 font-bold rounded-md border border-emerald-200 transition cursor-pointer"
-                    >
-                      সংশোধন
-                    </button>
-                    <button
-                      onClick={() => setIsDeleteConfirmOpen(true)}
-                      className="text-[10px] bg-red-50 hover:bg-red-100 px-2 py-1 text-red-650 font-semibold rounded-md border border-red-250 transition cursor-pointer flex items-center gap-0.5"
-                      title="সদস্য চিরতরে মুছে ফেলুন"
-                    >
-                      <Trash2 className="h-3 w-3 text-red-650 shrink-0" />
-                      <span>মুছুন</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={handleSaveProfile}
-                      className="text-[10px] bg-emerald-700 hover:bg-emerald-800 px-2 py-1 text-white font-bold rounded-md transition cursor-pointer flex items-center gap-0.5"
-                    >
-                      <Check className="h-3 w-3" /> সংরক্ষণ
-                    </button>
-                    <button
-                      onClick={() => setIsEditingProfile(false)}
-                      className="text-[10px] bg-stone-50 hover:bg-stone-100 px-2 py-1 text-stone-600 font-bold rounded-md border border-stone-200 transition cursor-pointer"
-                    >
-                      বাতিল
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {isEditingProfile ? (
-                <div className="space-y-3.5 text-xs">
-                  <div>
-                    <label className="text-xs font-semibold text-gray-700 block mb-1">সদস্যের নাম *</label>
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-gray-700 block mb-1">মোবাইল নাম্বার *</label>
-                    <input
-                      type="tel"
-                      value={editMobile}
-                      onChange={(e) => setEditMobile(e.target.value)}
-                      className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-gray-700 block mb-1">ঠিকানা / গ্রাম</label>
-                    <input
-                      type="text"
-                      value={editAddress}
-                      onChange={(e) => setEditAddress(e.target.value)}
-                      className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3.5 text-xs text-stone-800">
-                  <div className="flex items-center justify-between py-1.5 border-b border-stone-100">
-                    <span className="text-stone-500 font-semibold">সদস্য আইডি (ID)</span>
-                    <span className="font-extrabold text-stone-900 font-sans text-right">{toBanglaNumber(selectedMember.id)}</span>
-                  </div>
-                  <div className="flex items-center justify-between py-1.5 border-b border-stone-100">
-                    <span className="text-stone-500 font-semibold">মোবাইল নম্বর</span>
-                    <a href={`tel:${selectedMember.mobile}`} className="font-bold text-emerald-700 font-sans hover:underline text-right">{selectedMember.mobile}</a>
-                  </div>
-                  <div className="flex items-center justify-between py-1.5 border-b border-stone-100">
-                    <span className="text-stone-500 font-semibold">গ্রাম / ঠিকানা</span>
-                    <span className="font-bold text-stone-900 text-right">{selectedMember.address}</span>
-                  </div>
-                  {(() => {
-                    const priorDeps = deposits.filter(d => d.memberId === selectedMember.id && d.period === 'prior');
-                    const totalPriorDep = priorDeps.filter(d => d.type === 'deposit').reduce((s, i) => s + i.amount, 0);
-                    const totalPriorRet = priorDeps.filter(d => d.type === 'return').reduce((s, i) => s + i.amount, 0);
-                    const balPrior = totalPriorDep - totalPriorRet;
+              {isAdmin && (!selectedMember.avatarUrl || selectedMember.avatarUrl.startsWith('g-')) && (
+                <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 self-start sm:self-center">
+                  <span className="text-[10px] font-bold text-slate-500 mr-1">অ্যাভাটার রঙ:</span>
+                  {PRESET_GRADIENTS.map((p) => {
+                    const isSelected = selectedMember.avatarUrl === p.id || (!selectedMember.avatarUrl && p.id === 'g-navy');
                     return (
-                      <div className="flex items-center justify-between py-1.5 border-b border-stone-100 bg-amber-50/55 px-2.5 rounded-lg border border-amber-100">
-                        <span className="text-amber-950 font-extrabold">পুরাতন আমানত (পূর্বের হিসাব)</span>
-                        <span className="font-black text-amber-900 font-sans text-right">{formatBengaliCurrency(balPrior)}</span>
-                      </div>
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleSetPresetGradient(p.id)}
+                        className={`w-4 h-4 rounded-full bg-gradient-to-br ${p.class} border cursor-pointer transition ${
+                          isSelected ? 'border-[#C6933A] ring-2 ring-[#C6933A]/60 scale-110' : 'border-slate-300'
+                        }`}
+                        title={p.name}
+                      />
                     );
-                  })()}
-                  <div className="flex items-center justify-between py-1.5 border-b border-stone-100">
-                    <span className="text-stone-500 font-semibold">নিবন্ধনের তারিখ</span>
-                    <span className="font-semibold text-stone-900 font-sans text-right">{toBanglaNumber(selectedMember.createdAt)}</span>
-                  </div>
-                  <div className="flex items-center justify-between py-1.5">
-                    <span className="text-stone-500 font-semibold">সদস্য ট্র্যাকিং কার্ড</span>
-                    <span className="font-bold text-emerald-800 text-[10px] bg-emerald-100 py-0.5 px-2 rounded-full flex items-center gap-1">
-                      <ShieldCheck className="h-3 w-3" /> সচল (Active)
-                    </span>
-                  </div>
+                  })}
                 </div>
               )}
             </div>
 
-            {/* Quick Financial Overview Block */}
-            <div className="bg-gradient-to-br from-stone-900 to-emerald-950 text-white rounded-xl shadow-md p-5 border border-stone-850">
-              <h4 className="text-xs font-bold text-amber-400 uppercase tracking-widest mb-3 flex items-center gap-1">
-                <ShieldCheck className="h-4 w-4" />
-                আমানত ও ধার স্থিতি খতিয়ান
-              </h4>
-              <div className="grid grid-cols-2 gap-3.5">
-                <div className="bg-white/5 rounded-lg p-2.5 border border-white/10 text-center">
-                  <span className="text-[10px] text-stone-400 block">মোট আমানত আদায়</span>
-                  <span className="text-sm font-black text-emerald-400 font-sans block mt-1">
-                    {formatBengaliCurrency(memberTotalInflowAll)}
-                  </span>
-                </div>
-                <div className="bg-white/5 rounded-lg p-2.5 border border-white/10 text-center">
-                  <span className="text-[10px] text-stone-400 block">মোট আমানত ফেরত</span>
-                  <span className="text-sm font-black text-red-400 font-sans block mt-1">
-                    {formatBengaliCurrency(memberTotalOutflowAll)}
-                  </span>
-                </div>
-                <div className="bg-white/5 rounded-lg p-2.5 border border-white/10 text-center col-span-2">
-                  <span className="text-[10px] text-stone-400 block leading-none">নিট আমানত সঞ্চয় ব্যালেন্স</span>
-                  <span className="text-md font-extrabold text-amber-300 font-sans block mt-1.5">
-                    {formatBengaliCurrency(memberBalanceAll)}
-                  </span>
-                </div>
-
-                <div className="bg-amber-500/10 rounded-lg p-3 border border-amber-500/25 text-center col-span-2 mt-1">
-                  <span className="text-[10.5px] text-amber-300 font-extrabold block leading-none">
-                    {getAppLanguage() === 'en' ? 'Proportional Profit Share' : 'সদস্যের আনুপাতিক লাভ/মুনাফা'}
-                  </span>
-                  <span className="text-md font-black text-amber-400 font-sans block mt-2">
-                    {formatBengaliCurrency(roundedProfit)}
-                  </span>
-                  <p className="text-[9px] text-stone-400 block mt-1.5 leading-snug font-sans">
-                    {getAppLanguage() === 'en' 
-                      ? `Formula: (${toBanglaNumber(Math.round(currentMemberDeposit))} / ${toBanglaNumber(Math.round(associationDeposits))}) × Net Profit (${formatBengaliCurrency(Math.round(associationNetProfit))})`
-                      : `সূত্র: (${toBanglaNumber(Math.round(currentMemberDeposit))} / ${toBanglaNumber(Math.round(associationDeposits))}) × নিট লভ্যাংশ (${formatBengaliCurrency(Math.round(associationNetProfit))})`
-                    }
-                  </p>
-                </div>
-              </div>
-            </div>
-
-          </div>
-
-          {/* Right Column (Financial Ledger / Passbook Panels) - lg:col-span-8 */}
-          <div className="lg:col-span-8 space-y-6">
-            
-            {/* Tab Controllers */}
-            <div className="bg-white rounded-xl shadow border border-emerald-100 p-2 flex items-center justify-between xs:flex-nowrap overflow-x-auto min-h-[50px]">
-              <div className="flex gap-1">
-                {[
-                  { id: 'passbook', label: 'সঞ্চয় খতিয়ান পাসবই', icon: Notebook },
-                  { id: 'loans', label: 'ধার ও ঋণ হিসাব', icon: Coins },
-                  ...(isAdmin ? [{ id: 'posting', label: 'নতুন ট্রানজেকশন যোগ', icon: PlusCircle }] : [])
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const isActive = activeProfileTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      onClick={() => setActiveProfileTab(tab.id as any)}
-                      className={`text-[11px] font-bold py-2 px-3 sm:px-4 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer border ${
-                        isActive 
-                          ? 'bg-emerald-900 text-amber-300 border-emerald-950 font-black shadow-inner shadow-black/10' 
-                          : 'bg-white hover:bg-stone-50 text-stone-700 border-white hover:border-stone-150'
-                      }`}
-                    >
-                      <Icon className={`h-4 w-4 ${isActive ? 'text-amber-300 animate-pulse' : 'text-stone-400'}`} />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Tab Contents: Passbook Storage */}
-            {activeProfileTab === 'passbook' && (
-              <div className="bg-white rounded-xl shadow border border-emerald-100 p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-150 pb-3">
-                  <h4 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                    <Notebook className="h-4.5 w-4.5 text-emerald-600 animate-spin-slow" />
-                    ব্যক্তিগত সঞ্চয় বিবরণী (পাসবই রেজিস্টার)
-                  </h4>
-                  <div className="text-[10.5px] bg-emerald-50 border border-emerald-150 py-1 px-3 text-emerald-800 rounded-lg font-bold font-sans">
-                    আমানত আদায়কৃত ব্যালেন্স: {formatBengaliCurrency(memberBalance)} ({selectedPeriod === 'all' ? 'সব সময়কাল' : selectedPeriod === 'prior' ? 'পূর্বের' : '১২ই মার্চ পর'})
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-100 text-[10px] text-slate-500 bg-slate-50 uppercase tracking-wider font-semibold">
-                        <th className="py-2.5 px-3">লেনদেন তারিখ</th>
-                        <th className="py-2.5 px-3">খতিয়ান নোট / বিবরণ</th>
-                        <th className="py-2.5 px-3 text-center">হিসাব সময়কাল</th>
-                        <th className="py-2.5 px-3 text-right">আদায় (+)</th>
-                        <th className="py-2.5 px-3 text-right">ফেরত (-)</th>
-                        <th className="py-2.5 px-3 text-right">ঐতিহাসিক ব্যালেন্স স্থিতি</th>
-                        {isAdmin && <th className="py-2.5 px-3 text-right animate-fade-in print-hide no-print print:hidden">অ্যাকশন</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs text-stone-850">
-                      {selectedMemberDeposits.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="py-12 text-center text-stone-400 text-xs italic">
-                            এই সম্মানিত মেম্বারের নির্বাচিত সময়কালে কোনো খতিয়ান এন্ট্রি মেলেনি!
-                          </td>
-                        </tr>
-                      ) : (
-                        // Calculate running balances
-                        selectedMemberDeposits
-                          .slice()
-                          .sort((a,b) => a.date.localeCompare(b.date))
-                          .reduce((acc: any[], currentTx, idx) => {
-                            const prevBal = idx > 0 ? acc[idx - 1].bal : 0;
-                            const currentBal = prevBal + (currentTx.type === 'deposit' ? currentTx.amount : -currentTx.amount);
-                            acc.push({ ...currentTx, bal: currentBal });
-                            return acc;
-                          }, [])
-                          .slice()
-                          .reverse() // Sort decending by time
-                          .map((d, index) => (
-                            <tr key={d.id} className="hover:bg-amber-50/25 transition-colors font-sans py-2.5">
-                              <td className="py-3 px-3 font-semibold text-[10.5px] text-slate-600">{toBanglaNumber(d.date)}</td>
-                              <td className="py-3 px-3 font-sans max-w-[170px] truncate">{d.note}</td>
-                              <td className="py-3 px-3 text-center">
-                                <span className={`inline-block text-[9px] px-2 py-0.5 rounded-full font-bold shadow-xs ${
-                                  d.period === 'since_12_march' 
-                                    ? 'bg-amber-100 text-amber-900 border border-amber-200' 
-                                    : 'bg-stone-100 text-stone-700 border border-stone-200'
-                                }`}>
-                                  {d.period === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন হিসাব'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-3 text-right font-bold text-emerald-700 font-sans">
-                                {d.type === 'deposit' ? formatBengaliCurrency(d.amount) : '—'}
-                              </td>
-                              <td className="py-3 px-3 text-right font-bold text-red-600 font-sans">
-                                {d.type === 'return' ? formatBengaliCurrency(d.amount) : '—'}
-                              </td>
-                              <td className="py-3 px-3 text-right font-black text-slate-900 font-sans text-xs bg-slate-50/40">
-                                {formatBengaliCurrency(d.bal)}
-                              </td>
-                              {isAdmin && (
-                                <td className="py-3 px-3 text-right scale-95 origin-right space-x-1 whitespace-nowrap animate-fade-in print-hide no-print print:hidden">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditDeposit(d)}
-                                    className="p-1 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition cursor-pointer"
-                                    title="সম্পাদনা"
-                                  >
-                                    <Edit className="h-3 w-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeleteDepositItem(d)}
-                                    className="p-1 inline-flex items-center justify-center rounded bg-red-50 hover:bg-red-100 text-red-650 transition cursor-pointer"
-                                    title="মুছে ফেলুন"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
-                                </td>
-                              )}
-                            </tr>
-                          ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {activeProfileTab === 'loans' && (
-              <div className="bg-white rounded-xl shadow border border-emerald-100 p-5 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
-                  <h4 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                    <Coins className="h-4.5 w-4.5 text-blue-600" />
-                    ব্যক্তিগত ধার বা ঋণ খতিয়ান
-                  </h4>
-
-                  <span className={`text-xs font-bold py-1 px-3 rounded-full border ${
-                    memberOutstandingLoan > 0 
-                      ? 'bg-amber-50 text-amber-900 border-amber-300' 
-                      : 'bg-emerald-50 text-emerald-900 border-emerald-300'
-                  }`}>
-                    {memberOutstandingLoan > 0 
-                      ? `বকেয়া ধার স্থিতি: ${formatBengaliCurrency(memberOutstandingLoan)} (ঋণগ্রস্ত)` 
-                      : 'সম্পূর্ণ ধারমুক্ত সম্মানিত সদস্য'
-                    }
-                  </span>
-                </div>
-
-                {/* Loan Overview KPIs */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="bg-stone-50 border border-stone-200 rounded-xl p-3.5 text-center">
-                    <span className="text-[10px] text-gray-500 block">মোট ধার গ্রহণ</span>
-                    <span className="text-md font-bold text-slate-950 font-sans block mt-1">
-                      {formatBengaliCurrency(memberTotalLoanGiven)}
-                    </span>
-                  </div>
-                  <div className="bg-stone-50 border border-stone-200 rounded-xl p-3.5 text-center">
-                    <span className="text-[10px] text-gray-500 block">মোট পরিশোধ/আদায়</span>
-                    <span className="text-md font-bold text-emerald-700 font-sans block mt-1">
-                      {formatBengaliCurrency(memberTotalLoanRecovered)}
-                    </span>
-                  </div>
-                  <div className={`rounded-xl p-3.5 text-center border ${
-                    memberOutstandingLoan > 0 
-                      ? 'bg-amber-50 border-amber-300' 
-                      : 'bg-emerald-50 border-emerald-300'
-                  }`}>
-                    <span className="text-[10px] text-gray-650 block">বর্তমান নেট বকেয়া</span>
-                    <span className="text-md font-extrabold text-stone-900 font-sans block mt-1">
-                      {formatBengaliCurrency(memberOutstandingLoan)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Loans Transactions lists */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-100 text-[10px] text-slate-500 bg-slate-50">
-                        <th className="py-2 px-3">লেনদেনের তারিখ</th>
-                        <th className="py-2 px-3">ধার বিবরণ / নোট</th>
-                        <th className="py-2 px-3 text-center">হিসাব সময়কাল</th>
-                        <th className="py-2 px-3 text-right">ধার গ্রহণ (-)</th>
-                        <th className="py-2 px-3 text-right">ধার পরিশোধ (+)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {selectedMemberLoans.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="py-10 text-center text-stone-400 italic font-sans text-xs">
-                            এই সদস্যের নামে কোনো ধার/ঋণের লেনদেনের তথ্য পাওয়া যায়নি!
-                          </td>
-                        </tr>
-                      ) : (
-                        selectedMemberLoans
-                          .slice()
-                          .sort((a,b) => b.date.localeCompare(a.date))
-                          .map((l) => (
-                            <tr key={l.id} className="hover:bg-amber-50/15 transition-colors font-sans py-2">
-                              <td className="py-3 px-3 text-[10.5px] font-semibold text-slate-600">{toBanglaNumber(l.date)}</td>
-                              <td className="py-3 px-3">{l.note}</td>
-                              <td className="py-3 px-3 text-center">
-                                <span className={`inline-block text-[9px] px-2 py-0.5 rounded-full font-bold border ${
-                                  l.period === 'since_12_march' 
-                                    ? 'bg-amber-100 text-amber-900 border-amber-200' 
-                                    : 'bg-stone-100 text-stone-700 border-stone-200'
-                                }`}>
-                                  {l.period === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-3 text-right font-bold text-red-650">
-                                {l.type === 'give' ? formatBengaliCurrency(l.amount) : '—'}
-                              </td>
-                              <td className="py-3 px-3 text-right font-bold text-emerald-700">
-                                {l.type === 'receive' ? formatBengaliCurrency(l.amount) : '—'}
-                              </td>
-                            </tr>
-                          ))
-                      )}
-                    </tbody>
-                    {selectedMemberLoans.length > 0 && (
-                      <tfoot>
-                        <tr className="border-t-2 border-stone-300 font-extrabold bg-stone-100 text-xs text-stone-850">
-                          <td colSpan={3} className="py-2.5 px-3 text-right font-bold">সর্বমোট ব্যক্তিগত ধার হিসাব:</td>
-                          <td className="py-2.5 px-3 text-right text-red-650 font-bold font-mono">
-                            {formatBengaliCurrency(memberTotalLoanGiven)}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-emerald-700 font-bold font-mono">
-                            {formatBengaliCurrency(memberTotalLoanRecovered)}
-                          </td>
-                        </tr>
-                      </tfoot>
+            {unifiedPassbookRows.length === 0 ? (
+              <p className="text-center text-xs text-slate-400 italic py-4">
+                কোনো লেনদেনের বিবরণ পাওয়া যায়নি।
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
+                {unifiedPassbookRows.slice().reverse().map((row) => (
+                  <div key={row.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#0F213E] truncate">{row.description}</p>
+                      <p className="text-[10.5px] text-slate-500 font-sans">
+                        {formatPassbookDate(row.date)} ·{' '}
+                        {row.kind === 'deposit'
+                          ? row.depositAmt > 0
+                            ? `সঞ্চয় জমা: ${formatBengaliCurrency(row.depositAmt)}`
+                            : `সঞ্চয় ফেরত: ${formatBengaliCurrency(row.returnAmt)}`
+                          : row.loanAmt > 0
+                          ? `এককালীন ঋণ প্রদান: ${formatBengaliCurrency(row.loanAmt)}`
+                          : `ঋণ ফেরত: ${formatBengaliCurrency(row.loanRecAmt)}`}
+                      </p>
+                    </div>
+                    {isAdmin && row.kind === 'deposit' && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditDeposit(row.rawDeposit)}
+                          className="p-2 rounded-lg bg-slate-100 hover:bg-[#FDF8EC] text-[#0F213E] transition cursor-pointer"
+                          title="সম্পাদনা"
+                        >
+                          <Edit className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteDepositItem(row.rawDeposit)}
+                          className="p-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition cursor-pointer"
+                          title="মুছে ফেলুন"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     )}
-                  </table>
-                </div>
+                  </div>
+                ))}
               </div>
             )}
-
-            {/* Tab Contents: Adding Live Post */}
-            {activeProfileTab === 'posting' && (
-              <div className="bg-white rounded-xl shadow border border-emerald-100 p-8 text-center flex flex-col items-center justify-center space-y-4">
-                <div 
-                  className="h-14 w-14 rounded-full bg-emerald-50 hover:bg-emerald-100 active:scale-95 flex items-center justify-center text-emerald-700 animate-bounce cursor-pointer transition-all shadow-sm"
-                  onClick={() => setIsPostingModalOpen(true)}
-                >
-                  <PlusCircle className="h-7 w-7 text-emerald-800" />
-                </div>
-                <div className="max-w-md">
-                  <h4 className="text-sm font-extrabold text-stone-900">সহজ লেনদেন পোস্টিং</h4>
-                  <p className="text-xs text-stone-500 mt-1">
-                    আমানত আদায় বা ক্যাশ ফেরত পোস্টিংয়ের উইন্ডোটি পপআপ ডায়ালগে ওপেন করতে ক্লিক করুন।
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsPostingModalOpen(true)}
-                  className="py-2 px-5 rounded-lg bg-emerald-800 hover:bg-emerald-950 font-extrabold text-white text-xs shadow border-b-2 border-emerald-950 transition cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <PlusCircle className="h-4 w-4 text-amber-300" />
-                  লেনদেন পোস্টিং উইন্ডো খুলুন
-                </button>
-              </div>
-            )}
-
           </div>
-
         </div>
       </motion.div>
     );
   };
 
-  const handlePrintStatement = () => {
+  const handlePrintStatement = (includeProfitAndDue: boolean = showProfitAndDueInPassbook) => {
     if (!selectedMember) return;
 
     const printFrameId = 'member-statement-print-iframe';
@@ -1219,62 +1420,25 @@ export default function Members({
     const frameDoc = printFrame.contentDocument || printFrame.contentWindow?.document;
     if (!frameDoc) return;
 
-    // Prior deposits
-    const priorDeps = deposits.filter(d => d.memberId === selectedMember.id && d.period === 'prior');
-    const totalPriorDep = priorDeps.filter(d => d.type === 'deposit').reduce((sum, item) => sum + item.amount, 0);
-    const totalPriorRet = priorDeps.filter(d => d.type === 'return').reduce((sum, item) => sum + item.amount, 0);
-    const balPrior = totalPriorDep - totalPriorRet;
+    const now = new Date();
+    const dateStr = `${toBanglaNumber(String(now.getDate()).padStart(2, '0'))}/${toBanglaNumber(String(now.getMonth() + 1).padStart(2, '0'))}/${toBanglaNumber(now.getFullYear())} ইং`;
+    const resolvedLogo = shmLogo.startsWith('/') ? `${window.location.origin}${shmLogo}` : shmLogo;
 
-    // Deposits running balance sorting
-    const sortedDeposits = selectedMemberDeposits
-      .slice()
-      .sort((a,b) => a.date.localeCompare(b.date));
-    let runningBal = 0;
-    const depositsWithBal = sortedDeposits.map(d => {
-      runningBal += (d.type === 'deposit' ? d.amount : -d.amount);
-      return { ...d, bal: runningBal };
-    });
+    const row4RightLabel = includeProfitAndDue ? 'লভ্যাংশ ও বকেয়া:' : 'নিবন্ধন তারিখ:';
+    const row4RightValue = includeProfitAndDue
+      ? `লভ্যাংশ ${formatBengaliCurrency(roundedProfit)}${memberOutstandingLoan > 0 ? ' / ঋণ ' + formatBengaliCurrency(memberOutstandingLoan) : ''}`
+      : formatPassbookDate(selectedMember.createdAt);
 
-    // Loans running balance sorting 
-    const sortedLoans = selectedMemberLoans
-      .slice()
-      .sort((a,b) => a.date.localeCompare(b.date));
-    let runningLoan = 0;
-    const loansWithBal = sortedLoans.map(l => {
-      runningLoan += (l.type === 'give' ? l.amount : -l.amount);
-      return { ...l, bal: runningLoan };
-    });
-
-    const netSavings = memberBalanceAll;
-    const outstandingLoan = memberOutstandingLoan;
-    const profitShare = roundedProfit;
-    const netWorth = netSavings + profitShare - outstandingLoan;
-
-    const dateStr = new Date().toLocaleDateString('bn-BD', { year: 'numeric', month: 'long', day: 'numeric' });
-    const timeStr = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
-
-    // Build table rows HTML
-    const depositRows = depositsWithBal.length === 0 
-      ? `<tr><td colspan="5" style="border: 1px solid #ddd; padding: 8px; text-align: center; color: #777; font-style: italic;">কোনো সঞ্চয় বা আমানত খতিয়ান লেনদেন পাওয়া যায়নি</td></tr>`
-      : depositsWithBal.map(d => `
-        <tr>
-          <td style="border: 1px solid #eee; padding: 7px 8px; font-family: sans-serif;">${toBanglaNumber(d.date)}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px;">${d.note}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px; text-align: right; color: #15803d; font-weight: bold; font-family: sans-serif;">${d.type === 'deposit' ? toBanglaNumber(d.amount.toString()) : '—'}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px; text-align: right; color: #b91c1c; font-weight: bold; font-family: sans-serif;">${d.type === 'return' ? toBanglaNumber(d.amount.toString()) : '—'}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px; text-align: right; font-weight: bold; background-color: #fafafa; font-family: sans-serif;">${toBanglaNumber(d.bal.toString())}</td>
-        </tr>
-      `).join('');
-
-    const loanRows = loansWithBal.length === 0
-      ? `<tr><td colspan="5" style="border: 1px solid #ddd; padding: 8px; text-align: center; color: #777; font-style: italic;">কোনো ধারের বা ঋণের লেনদেন পাওয়া যায়নি</td></tr>`
-      : loansWithBal.map(l => `
-        <tr>
-          <td style="border: 1px solid #eee; padding: 7px 8px; font-family: sans-serif;">${toBanglaNumber(l.date)}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px;">${l.note}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px; text-align: right; color: #b91c1c; font-weight: bold; font-family: sans-serif;">${l.type === 'give' ? toBanglaNumber(l.amount.toString()) : '—'}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px; text-align: right; color: #15803d; font-weight: bold; font-family: sans-serif;">${l.type === 'receive' ? toBanglaNumber(l.amount.toString()) : '—'}</td>
-          <td style="border: 1px solid #eee; padding: 7px 8px; text-align: right; font-weight: bold; background-color: #fafafa; font-family: sans-serif;">${toBanglaNumber(l.bal.toString())}</td>
+    const tableRowsHtml = unifiedPassbookRows.length === 0
+      ? `<tr><td colspan="6" style="padding: 24px; text-align: center; color: #64748b; font-style: italic; background:#fff;">কোনো সঞ্চয় বা এককালীন ঋণের লেনদেন পাওয়া যায়নি</td></tr>`
+      : unifiedPassbookRows.map((row, idx) => `
+        <tr style="background-color: ${idx % 2 === 1 ? '#EDF3FA' : '#FFFFFF'};">
+          <td style="border-right: 1px solid #D6E1EE; border-bottom: 1px solid #D6E1EE; padding: 7px 10px; text-align:center; font-weight: 600; color:#1E293B;">${formatPassbookDate(row.date)}</td>
+          <td style="border-right: 1px solid #D6E1EE; border-bottom: 1px solid #D6E1EE; padding: 7px 10px; text-align: right; font-weight: 600; color:#0C2B57;">${formatPassbookAmount(row.loanAmt)}</td>
+          <td style="border-right: 1px solid #D6E1EE; border-bottom: 1px solid #D6E1EE; padding: 7px 10px; text-align: right; font-weight: 600; color:#0C2B57;">${formatPassbookAmount(row.loanRecAmt)}</td>
+          <td style="border-right: 1px solid #D6E1EE; border-bottom: 1px solid #D6E1EE; padding: 7px 10px; text-align: right; font-weight: 600; color:#0C2B57;">${formatPassbookAmount(row.depositAmt)}</td>
+          <td style="border-right: 1px solid #D6E1EE; border-bottom: 1px solid #D6E1EE; padding: 7px 10px; text-align: right; font-weight: 600; color:#0C2B57;">${formatPassbookAmount(row.returnAmt)}</td>
+          <td style="border-bottom: 1px solid #D6E1EE; padding: 7px 10px; text-align: right; font-weight: 700; color: #0C2B57;">${formatBengaliCurrency(row.balance)}</td>
         </tr>
       `).join('');
 
@@ -1283,279 +1447,256 @@ export default function Members({
       <html>
       <head>
         <meta charset="utf-8">
-        <title>${selectedMember.name} - খতিয়ান বিবরণী</title>
+        <title>${selectedMember.name} - A4 পাসবই বিবরণী</title>
         <style>
-          @import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&display=swap');
-          body {
-            font-family: 'Hind Siliguri', 'Siyam Rupali', 'SolaimanLipi', Arial, sans-serif;
-            color: #222;
-            margin: 0;
-            padding: 1.5cm;
-            font-size: 11px;
-            line-height: 1.4;
+          @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;600;700&display=swap');
+          @page {
+            size: A4 portrait;
+            margin: 12mm;
           }
-          header {
-            text-align: center;
-            border-bottom: 3.5px double #064e3b;
-            padding-bottom: 12px;
-            margin-bottom: 18px;
-          }
-          .title-p1 {
-            font-size: 18px;
-            font-weight: 700;
-            color: #14532d;
-            margin: 0;
-            letter-spacing: 0.5px;
-          }
-          .title-p2 {
-            font-size: 11px;
-            color: #475569;
-            margin: 3px 0 6px 0;
-            font-weight: 600;
-          }
-          .badge-report {
-            display: inline-block;
-            background-color: #f0fdf4;
-            color: #166534;
-            border: 1px solid #bbf7d0;
-            border-radius: 4px;
-            padding: 3px 12px;
-            font-size: 11px;
-            font-weight: 700;
-          }
-          .section-grid {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 15px;
-          }
-          .section-grid td {
-            border: none;
-            padding: 4px 0;
-            font-size: 11px;
-          }
-          .sum-kpi-container {
-            display: table;
-            width: 100%;
-            margin-bottom: 15px;
-            border-spacing: 8px;
-            margin-left: -8px;
-            margin-right: -8px;
-          }
-          .sum-kpi-card {
-            display: table-cell;
-            background-color: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            padding: 10px;
-            text-align: center;
-            width: 33.3%;
-          }
-          .sum-kpi-card.highlight {
-            background-color: #ecfdf5;
-            border-color: #10b981;
-          }
-          .kpi-title {
-            color: #64748b;
-            font-size: 9px;
-            font-weight: 600;
-            margin-bottom: 3px;
-            text-transform: uppercase;
-          }
-          .kpi-value {
-            font-size: 14px;
-            font-weight: 700;
-            color: #1e293b;
-          }
-          .kpi-value.green {
-            color: #15803d;
-          }
-          .kpi-value.red {
-            color: #b91c1c;
-          }
-          .kpi-value.gold {
-            color: #b45309;
-          }
-          .net-worth-box {
-            background-color: #064e3b;
-            color: white;
-            border-radius: 6px;
-            padding: 10px;
-            margin-bottom: 20px;
-            display: table;
-            width: 100%;
+          * {
             box-sizing: border-box;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
-          .net-worth-item {
-            display: table-cell;
-            width: 50%;
-            padding: 0 10px;
-            vertical-align: middle;
+          body {
+            font-family: 'Noto Sans Bengali', 'Hind Siliguri', 'SolaimanLipi', Arial, sans-serif;
+            color: #0C2B57;
+            margin: 0;
+            padding: 6mm;
+            box-sizing: border-box;
+            background: #fff;
+            font-size: 11px;
+            line-height: 1.6;
           }
-          .net-worth-item:first-child {
-            border-right: 1px solid rgba(255,255,255,0.15);
+          .outer-frame {
+            width: 100%;
+            border: 2.5px solid #0C2B57;
+            border-radius: 18px;
+            padding: 5px;
+            min-height: 248mm;
+            height: auto;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
           }
-          .sub-section-title {
+          .inner-frame {
+            border: 1.5px solid #0C2B57;
+            border-radius: 15px;
+            padding: 20px 26px;
+            flex: 1;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: relative;
+            overflow: visible;
+          }
+          .watermark {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0.06;
+            pointer-events: none;
+            overflow: hidden;
+            border-radius: 15px;
+          }
+          .watermark img {
+            width: 240px;
+            height: 240px;
+            object-fit: contain;
+          }
+          .content-top {
+            position: relative;
+            z-index: 2;
+          }
+          .header-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            border-bottom: 1px solid #E2E8F0;
+            padding-bottom: 14px;
+            margin-bottom: 14px;
+          }
+          .logo-box {
+            width: 52px;
+            height: 52px;
+            border-radius: 999px;
+            border: 1px solid #E2E8F0;
+            padding: 4px;
+            background: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+          }
+          .logo-box img {
+            width: 100%;
+            height: 100%;
+            border-radius: 999px;
+            object-fit: contain;
+          }
+          .header-center {
+            flex: 1;
+            text-align: center;
+          }
+          .header-spacer {
+            width: 52px;
+            flex-shrink: 0;
+          }
+          .org-name { font-size: 20px; font-weight: 700; color: #0C2B57; margin: 0; line-height: 1.4; }
+          .org-addr { font-size: 11px; color: #64748B; margin: 3px 0 8px 0; font-weight: 600; line-height: 1.5; }
+          .subtitle-pill {
+            display: inline-block;
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 999px;
+            padding: 5px 16px;
             font-size: 11px;
             font-weight: 700;
-            color: #0f172a;
-            border-bottom: 1.5px solid #0f172a;
-            padding-bottom: 2px;
-            margin: 15px 0 8px 0;
+            color: #0C2B57;
+            line-height: 1.5;
           }
-          table.data-table {
+          .meta-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 15px;
+            margin-bottom: 14px;
+            border: 1px solid #D8E1EC;
           }
-          table.data-table th {
-            background-color: #f1f5f9;
-            border: 1px solid #cbd5e1;
+          .meta-table td {
+            border: 1px solid #E5ECF4;
             padding: 6px 8px;
-            font-size: 10px;
-            color: #334155;
-            font-weight: 700;
+            font-size: 11px;
+            height: auto !important;
+            min-height: 32px;
+            line-height: 1.6 !important;
+            overflow: visible !important;
+            white-space: normal !important;
+            word-break: break-word !important;
           }
-          table.data-table td {
-            border: 1px solid #e2e8f0;
-            padding: 5px 8px;
-            font-size: 10px;
-            color: #0f172a;
-          }
-          .signatures-table {
-            width: 100%;
-            margin-top: 45px;
-          }
-          .signatures-table td {
-            border: none;
-            width: 50%;
-            text-align: center;
-          }
-          .sig-line {
-            width: 140px;
-            border-bottom: 1.2px solid #94a3b8;
-            margin: 0 auto 6px auto;
-          }
-          .sig-title {
-            font-size: 10px;
-            color: #475569;
-          }
-          .stamp-box {
-            text-align: center;
-            font-size: 8px;
-            color: #94a3b8;
-            margin-top: 30px;
-            border-top: 1px dotted #e2e8f0;
+          .meta-table tr:first-child td {
             padding-top: 8px;
+            padding-bottom: 8px;
           }
-          @media print {
-            body {
-              padding: 0.8cm;
-            }
+          .meta-label { color: #64748B; font-weight: 500; width: 18%; }
+          .meta-val { color: #0C2B57; font-weight: 700; width: 32%; word-break: break-word; }
+          .ledger-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid #0C2B57;
+            margin-bottom: 16px;
           }
+          .ledger-table th {
+            background: #0C2B57;
+            color: #fff;
+            padding: 7px 10px;
+            font-size: 10.5px;
+            font-weight: 700;
+            line-height: 1.5;
+            border-right: 1px solid rgba(255,255,255,0.18);
+          }
+          .ledger-table tfoot td {
+            background: #0C2B57;
+            color: #fff;
+            padding: 8px 10px;
+            font-weight: 700;
+            border-right: 1px solid rgba(255,255,255,0.18);
+          }
+          .sig-table {
+            position: relative;
+            z-index: 2;
+            width: 100%;
+            margin-top: 28px;
+            border-top: 1px dashed #CBD5E1;
+          }
+          .sig-table td { width: 50%; text-align: center; padding-top: 38px; }
+          .sig-line { width: 170px; border-top: 1px solid #64748B; margin: 0 auto; padding-top: 5px; font-weight: 700; color: #475569; }
         </style>
       </head>
       <body>
-        <header>
-          <div class="title-p1">অ:ছৈ: শামশুল হুদা(রা:) স্মৃতি সংসদ</div>
-          <div class="title-p2">সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।</div>
-          <div class="badge-report">সদস্যের সঞ্চয়, ঋণ ও আর্থিক বিবরণী খতিয়ান</div>
-        </header>
+        <div class="outer-frame">
+          <div class="inner-frame">
+            <div class="watermark">
+              <img src="${resolvedLogo}" alt="" />
+            </div>
 
-        <table class="section-grid">
-          <tr>
-            <td style="width: 12%; font-weight: 600; color: #475569;">সদস্যের নাম:</td>
-            <td style="width: 38%; font-weight: 700; color: #0f172a;">${selectedMember.name}</td>
-            <td style="width: 12%; font-weight: 600; color: #475569; text-align: right;">সদস্য আইডি:</td>
-            <td style="width: 38%; font-weight: 700; color: #0f172a; text-align: right; font-family: sans-serif;">${toBanglaNumber(selectedMember.id)}</td>
-          </tr>
-          <tr>
-            <td style="font-weight: 600; color: #475569;">মোবাইল নম্বর:</td>
-            <td style="font-weight: 600; color: #0f172a; font-family: sans-serif;">${selectedMember.mobile}</td>
-            <td style="font-weight: 600; color: #475569; text-align: right;">ঠিকানা:</td>
-            <td style="font-weight: 700; color: #0f172a; text-align: right;">${selectedMember.address}</td>
-          </tr>
-          <tr>
-            <td style="font-weight: 600; color: #475569;">নিবন্ধন তারিখ:</td>
-            <td style="font-weight: 600; color: #0f172a; font-family: sans-serif;">${toBanglaNumber(selectedMember.createdAt)}</td>
-            <td style="font-weight: 600; color: #475569; text-align: right;">প্রিন্টের তারিখ:</td>
-            <td style="font-weight: 700; color: #0f172a; text-align: right; font-family: sans-serif;">${dateStr} (সময়: ${timeStr})</td>
-          </tr>
-        </table>
+            <div class="content-top">
+              <div class="header-row">
+                <div class="logo-box">
+                  <img src="${resolvedLogo}" alt="লোগো" />
+                </div>
+                <div class="header-center">
+                  <div class="org-name">অধ্যক্ষ ছৈয়দ শামশুল হুদা(রা:) স্মৃতি সংসদ</div>
+                  <div class="org-addr">সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।</div>
+                  <div class="subtitle-pill">সদস্যের সঞ্চয়, লভ্যাংশ ও এককালীন ঋণের পাসবই বিবরণী</div>
+                </div>
+                <div class="header-spacer"></div>
+              </div>
 
-        <div class="sum-kpi-container">
-          <div class="sum-kpi-card highlight">
-            <div class="kpi-title">মোট নিট আমানত সঞ্চয়</div>
-            <div class="kpi-value green">${toBanglaNumber(netSavings.toString())}</div>
+              <table class="meta-table">
+                <tr>
+                  <td class="meta-label">সদস্যের নাম:</td>
+                  <td class="meta-val" style="color:#0F172A;">${selectedMember.name}</td>
+                  <td class="meta-label">ঠিকানা / সমিতি:</td>
+                  <td class="meta-val" style="color:#0F172A;">${selectedMember.address}</td>
+                </tr>
+                <tr>
+                  <td class="meta-label">সদস্য নম্বর:</td>
+                  <td class="meta-val">${toBanglaNumber(selectedMember.id)}</td>
+                  <td class="meta-label">মুদ্রণ তারিখ:</td>
+                  <td class="meta-val">${dateStr}</td>
+                </tr>
+                <tr>
+                  <td class="meta-label">হিসাব নম্বর:</td>
+                  <td class="meta-val">${getDigitalIdForMember(selectedMember)}</td>
+                  <td class="meta-label">নিট সঞ্চয় স্থিতি:</td>
+                  <td class="meta-val">${formatBengaliCurrency(memberBalanceAll)}</td>
+                </tr>
+                <tr>
+                  <td class="meta-label">মোবাইল নম্বর:</td>
+                  <td class="meta-val" style="color:#0F172A;">${toBanglaNumber(selectedMember.mobile)}</td>
+                  <td class="meta-label">${row4RightLabel}</td>
+                  <td class="meta-val">${row4RightValue}</td>
+                </tr>
+              </table>
+
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th style="text-align:center;">তারিখ</th>
+                    <th style="text-align:right;">এককালীন ঋণ প্রদান</th>
+                    <th style="text-align:right;">ঋণ ফেরত</th>
+                    <th style="text-align:right;">সঞ্চয় জমা</th>
+                    <th style="text-align:right;">সঞ্চয় ফেরত</th>
+                    <th style="text-align:right; border-right:none;">ব্যালেন্স</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${tableRowsHtml}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td style="text-align:center;">সর্বমোট</td>
+                    <td style="text-align:right;">${formatPassbookAmount(periodLoanDisbursed)}</td>
+                    <td style="text-align:right;">${formatPassbookAmount(periodLoanRecovered)}</td>
+                    <td style="text-align:right;">${formatPassbookAmount(memberTotalDeposited)}</td>
+                    <td style="text-align:right;">${formatPassbookAmount(memberTotalReturned)}</td>
+                    <td style="text-align:right; border-right:none;">${formatBengaliCurrency(memberBalance)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <table class="sig-table">
+              <tr>
+                <td><div class="sig-line">হিসাবরক্ষক / কোষাধ্যক্ষের স্বাক্ষর</div></td>
+                <td><div class="sig-line">সভাপতি / সম্পাদকের স্বাক্ষর</div></td>
+              </tr>
+            </table>
           </div>
-          <div class="sum-kpi-card">
-            <div class="kpi-title">আনুপাতিক নিট লভ্যাংশ</div>
-            <div class="kpi-value gold">${toBanglaNumber(profitShare.toString())}</div>
-          </div>
-          <div class="sum-kpi-card">
-            <div class="kpi-title">বকেয়া ঋণ বা ধার স্থিতি</div>
-            <div class="kpi-value red">${toBanglaNumber(outstandingLoan.toString())}</div>
-          </div>
-        </div>
-
-        <div class="net-worth-box">
-          <div class="net-worth-item">
-            <div style="font-size: 9px; color: #a7f3d0; text-transform: uppercase; font-weight: 600;">হিসাব সময়কাল ফিল্টার</div>
-            <div style="font-size: 11px; font-weight: 700; margin-top: 2px;">${selectedPeriod === 'all' ? 'সব সময়কাল (সম্পূর্ণ বিস্তারিত)' : selectedPeriod === 'prior' ? 'পূর্বের পুরাতন হিসাবকাল' : '১২ই মার্চ পর হতে নতুন হিসাবকাল'}</div>
-          </div>
-          <div class="net-worth-item" style="text-align: right;">
-            <div style="font-size: 9px; color: #fde68a; text-transform: uppercase; font-weight: 600;">সদস্যের নিট প্রাপ্যমান (Net Claim Value)</div>
-            <div style="font-size: 16px; font-weight: 700; color: #fcd34d; margin-top: 1px;">${toBanglaNumber(netWorth.toString())}</div>
-          </div>
-        </div>
-
-        <div class="sub-section-title">ক) আমানত সঞ্চয় লেনদেন পাসবই রেজিস্টার</div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th style="width: 15%">তারিখ</th>
-              <th style="width: 45%; text-align: left;">বিবরণ / লেনদেন খতিয়ান নোট</th>
-              <th style="width: 13%; text-align: right;">আদায় (+)</th>
-              <th style="width: 13%; text-align: right;">ফেরত (-)</th>
-              <th style="width: 14%; text-align: right;">স্থিতি ব্যালেন্স</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${depositRows}
-          </tbody>
-        </table>
-
-        <div class="sub-section-title">খ) ধার বা ঋণ উত্তোলন এবং পরিশোধ হিসাব</div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th style="width: 15%">তারিখ</th>
-              <th style="width: 45%; text-align: left;">বিবরণ / ঋণ ট্রানজেকশন নোট</th>
-              <th style="width: 13%; text-align: right;">উত্তোলন (+)</th>
-              <th style="width: 13%; text-align: right;">পরিশোধ (-)</th>
-              <th style="width: 14%; text-align: right;">অবশিষ্ট ঋণ স্থিতি</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${loanRows}
-          </tbody>
-        </table>
-
-        <table class="signatures-table">
-          <tr>
-            <td>
-              <div class="sig-line"></div>
-              <div class="sig-title">সম্মানিত সদস্যের স্বাক্ষর</div>
-            </td>
-            <td>
-              <div class="sig-line"></div>
-              <div class="sig-title">প্রধান হিসাব রক্ষক / ম্যানেজারের স্বাক্ষর</div>
-            </td>
-          </tr>
-        </table>
-
-        <div class="stamp-box">
-          এটি একটি নিয়মতান্ত্রিক ডিজিটালি প্রসেসড খতিয়ান কপি। কোনো হাতে লেখা বা ওভার-রাইটিং ব্যতীত এটি গ্রহণযোগ্য ও সদস্যের নিজস্ব রেকর্ডের অনুকূলে সংরক্ষিত থাকবে।<br>
-          মেম্বার সেন্ট্রিক পোর্টাল © ২০২৬ — শামশুল হুদা সামাজিক কল্যাণমূলক তহবিল।
         </div>
       </body>
       </html>
@@ -1598,23 +1739,23 @@ export default function Members({
               initial={{ scale: 0.9, opacity: 0, y: 15 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 15 }}
-              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center border border-emerald-150 flex flex-col items-center space-y-4"
+              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center border border-[#E2E7F0] flex flex-col items-center space-y-4"
             >
               <div className="h-16 w-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center animate-bounce shadow-sm">
                 <CheckCircle2 className="h-10 w-10 text-emerald-600" />
               </div>
               <div className="space-y-2">
-                <span className="text-[10px] uppercase bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full font-black tracking-wider font-sans">
-                  পোস্টিং সফল হয়েছে 🔥
+                <span className="text-[10px] uppercase bg-[#FDF8EC] text-[#0F213E] border border-[#C6933A]/40 px-3 py-1 rounded-full font-black tracking-wider font-sans">
+                  পোস্টিং সফল হয়েছে
                 </span>
-                <p className="text-xs sm:text-sm font-bold text-slate-800 mt-2 font-sans leading-relaxed">
+                <p className="text-xs sm:text-sm font-bold text-[#0F213E] mt-2 font-sans leading-relaxed">
                   {notification.message}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setNotification(null)}
-                className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer font-sans"
+                className="w-full py-2.5 bg-[#0F213E] hover:bg-[#1A3561] text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer font-sans"
               >
                 ঠিক আছে (OK)
               </button>
@@ -1625,91 +1766,215 @@ export default function Members({
 
       {/* Floating Identity Card Preview Dialog Modal */}
       {isCardPreviewOpen && selectedMember && (
-        <div className="fixed inset-0 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <motion.div 
+        <div className="fixed inset-0 bg-[#091428]/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="bg-white rounded-2xl shadow-2xl border max-w-sm w-full p-6 space-y-5 relative"
+            className="bg-white rounded-2xl shadow-2xl border border-[#E2E7F0] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-5 space-y-5 relative"
           >
-            <div className="flex justify-between items-center border-b pb-2.5">
-              <h3 className="font-bold text-sm text-stone-950 flex items-center gap-1.5">
-                <CreditCard className="h-4.5 w-4.5 text-emerald-800" />
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2.5">
+              <h3 className="font-bold text-sm text-[#0F213E] flex items-center gap-1.5">
+                <CreditCard className="h-4.5 w-4.5 text-[#C6933A]" />
                 স্মৃতি সংসদ ডিজিটাল সদস্য কার্ড
               </h3>
-              <button 
+              <button
+                type="button"
                 onClick={() => setIsCardPreviewOpen(false)}
-                className="text-stone-500 hover:text-stone-850 px-2 py-1 text-xs font-bold rounded-lg bg-stone-100 cursor-pointer"
+                className="text-slate-600 hover:text-[#0F213E] px-2.5 py-1 text-xs font-bold rounded-lg bg-slate-100 cursor-pointer"
               >
                 বন্ধ করুন
               </button>
             </div>
 
-            {/* Simulated Credit Card Style ID Card layout */}
-            <div id="member-id-card-view" className="w-full aspect-[1.586/1] rounded-2xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-emerald-950 p-4 text-white relative flex flex-col justify-between overflow-hidden shadow-2xl border-2 border-amber-300 scale-100">
-              {/* Background ambient watermarks logo */}
-              <div className="absolute top-0 right-0 -mr-10 -mt-10 h-32 w-32 bg-amber-400 opacity-2 rotate-45 rounded-xl"></div>
-              
-              {/* Card Header title */}
+            {/* Navy & Gold ID Card layout */}
+            <div id="member-id-card-view" className="w-full aspect-[1.586/1] rounded-2xl bg-gradient-to-br from-[#0F213E] via-[#142B4F] to-[#0B1930] p-4 text-white relative flex flex-col justify-between overflow-hidden shadow-2xl border-2 border-[#C6933A]">
               <div className="flex justify-between items-start border-b border-white/10 pb-2">
                 <div>
-                  <h4 className="text-[10px] font-extrabold text-amber-300 leading-tight uppercase font-serif">অ:ছৈ: শামশুল হুদা(রা:)</h4>
-                  <p className="text-[7px] text-emerald-200 mt-0.5 tracking-wider font-semibold">শামশুল হুদা(রা:) স্মৃতি সংসদ</p>
+                  <h4 className="text-[10px] font-extrabold text-[#D8A24A] leading-tight uppercase font-serif">অ:ছৈ: শামশুল হুদা(রা:)</h4>
+                  <p className="text-[7px] text-slate-300 mt-0.5 tracking-wider font-semibold">শামশুল হুদা(রা:) স্মৃতি সংসদ</p>
                 </div>
-                <img 
-                  src={shmLogo} 
-                  alt="Logo" 
-                  className="rounded-full h-5 w-5 object-cover shrink-0 bg-amber-400"
+                <img
+                  src={shmLogo}
+                  alt="Logo"
+                  className="rounded-full h-5 w-5 object-cover shrink-0 bg-white p-0.5"
                   referrerPolicy="no-referrer"
                 />
               </div>
 
-              {/* Card core contents */}
               <div className="flex items-center gap-3 py-1">
-                {renderAvatar(selectedMember, "h-14 w-14 object-cover rounded-lg border border-amber-450")}
-                <div className="space-y-1">
-                  <p className="font-extrabold text-[11px] text-white leading-tight">{selectedMember.name}</p>
-                  <p className="text-[7.5px] text-stone-300 leading-tight">
-                    ডিজিটাল আইডি নম্বর: <span className="font-extrabold text-amber-300 font-sans tracking-wide bg-stone-900/40 px-1 py-0.5 rounded">{getDigitalIdForMember(selectedMember)}</span>
+                {renderAvatar(selectedMember, 'h-14 w-14 object-cover rounded-lg border border-[#C6933A]')}
+                <div className="space-y-1 min-w-0">
+                  <p className="font-extrabold text-[11px] text-white leading-tight truncate">{selectedMember.name}</p>
+                  <p className="text-[7.5px] text-slate-300 leading-tight">
+                    ডিজিটাল আইডি: <span className="font-extrabold text-[#D8A24A] font-sans tracking-wide bg-black/30 px-1 py-0.5 rounded">{getDigitalIdForMember(selectedMember)}</span>
                   </p>
-                  <p className="text-[7.5px] text-stone-300 leading-tight">
-                    নিবন্ধিত সদস্য আইডি: <span className="font-semibold text-emerald-200 font-sans">{toBanglaNumber(selectedMember.id)}</span>
+                  <p className="text-[7.5px] text-slate-300 leading-tight">
+                    সদস্য নম্বর: <span className="font-semibold text-white font-sans">{toBanglaNumber(selectedMember.id)}</span>
                   </p>
-                  <p className="text-[7.5px] text-stone-300 leading-tight">
-                    মোবাইল: <span className="font-sans text-amber-200 font-medium">{selectedMember.mobile}</span>
+                  <p className="text-[7.5px] text-slate-300 leading-tight">
+                    মোবাইল: <span className="font-sans text-[#F2C97D] font-medium">{selectedMember.mobile}</span>
                   </p>
-                  <p className="text-[7.5px] text-stone-300 leading-tight">
-                    ঠিকানা: <span className="font-medium text-amber-200">{selectedMember.address}</span>
+                  <p className="text-[7.5px] text-slate-300 leading-tight truncate">
+                    ঠিকানা: <span className="font-medium text-white">{selectedMember.address}</span>
                   </p>
                 </div>
               </div>
 
-              {/* Card Footer controls inside layout */}
-              <div className="flex items-end justify-between border-t border-white/10 pt-2 text-[7px] text-emerald-300">
+              <div className="flex items-end justify-between border-t border-white/10 pt-2 text-[7px] text-slate-300">
                 <div className="flex flex-col">
                   <span>নিবন্ধন: {toBanglaNumber(selectedMember.createdAt)}</span>
-                  <span>status: ACTIVE</span>
+                  <span className="text-[#D8A24A] font-bold">STATUS: ACTIVE</span>
                 </div>
                 <div className="text-right">
-                  <span className="font-serif italic font-semibold text-white/50 block">সচিবের স্বাক্ষর</span>
-                  <div className="h-2 w-12 bg-transparent border-b border-amber-300/60 inline-block"></div>
+                  <span className="font-serif italic font-semibold text-white/60 block">সচিবের স্বাক্ষর</span>
+                  <div className="h-2 w-12 bg-transparent border-b border-[#D8A24A]/60 inline-block"></div>
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={() => window.print()}
-                className="w-1/2 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1 shadow-sm"
+                className="w-1/2 py-2.5 bg-[#0F213E] hover:bg-[#1A3561] text-white font-bold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1 shadow-sm"
               >
-                <Printer className="h-4 w-4" />
-                আইডি প্রিন্ট করুন
+                <Printer className="h-4 w-4 text-[#D8A24A]" />
+                আইডি প্রিন্ট
               </button>
               <button
-                onClick={() => downloadElementAsImage("member-id-card-view", `সদস্য_আইডি_কার্ড_${selectedMember.name}`)}
-                className="w-1/2 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1 shadow-sm"
+                type="button"
+                onClick={() => downloadElementAsImage('member-id-card-view', `সদস্য_আইডি_কার্ড_${selectedMember.name}`)}
+                className="w-1/2 py-2.5 bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] font-extrabold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1 shadow-sm"
               >
                 <ImageIcon className="h-4 w-4" />
-                ছবি ডাউনলোড (PNG)
+                ছবি (PNG)
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Export Permission Modal for PNG / Native A4 PDF ("লভ্যাংশ ও বকেয়া" Show/Hide Permission) */}
+      {exportPermissionModal && selectedMember && (
+        <div className="print-hide fixed inset-0 bg-[#091428]/65 backdrop-blur-xs flex items-center justify-center z-[70] p-4">
+          <div className="fixed inset-0" onClick={() => !isExportingImage && setExportPermissionModal(null)} />
+          <motion.div
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="relative z-10 bg-white rounded-2xl shadow-2xl border border-[#E2E7F0] max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-sm text-[#0F213E] flex items-center gap-2">
+                {exportPermissionModal.format === 'png' ? (
+                  <ImageIcon className="h-4.5 w-4.5 text-[#C6933A]" />
+                ) : (
+                  <Printer className="h-4.5 w-4.5 text-[#C6933A]" />
+                )}
+                <span>পাসবই রপ্তানি অনুমতি (A4 {exportPermissionModal.format === 'png' ? 'ছবি' : 'নেটিভ প্রিন্ট / PDF'})</span>
+              </h3>
+              <button
+                type="button"
+                disabled={isExportingImage}
+                onClick={() => setExportPermissionModal(null)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-[#0F213E] leading-relaxed">
+                সদস্য <span className="text-[#C6933A]">"{selectedMember.name}"</span>-এর A4 পাসবই ছবি বা পিডিএফ তৈরি করার সময় <strong>“লভ্যাংশ ও বকেয়া”</strong> অংশটি কি দেখাবেন নাকি হাইড (গোপন) রাখবেন?
+              </p>
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingProfitChoice(true)}
+                  className={`w-full text-left p-3.5 rounded-xl border-2 transition cursor-pointer flex items-start gap-3 ${
+                    pendingProfitChoice
+                      ? 'border-[#0C2B57] bg-[#F3F7FC]'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    pendingProfitChoice ? 'border-[#0C2B57] bg-[#0C2B57]' : 'border-slate-400'
+                  }`}>
+                    {pendingProfitChoice && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                  </div>
+                  <div className="space-y-0.5 text-xs">
+                    <p className="font-extrabold text-[#0C2B57] flex items-center gap-1.5">
+                      <Eye className="h-3.5 w-3.5 text-[#C6933A]" />
+                      <span>হ্যাঁ, “লভ্যাংশ ও বকেয়া” দেখান</span>
+                    </p>
+                    <p className="text-[11px] text-slate-600 font-sans">
+                      তথ্য ছকে দেখাবে: লভ্যাংশ {formatBengaliCurrency(roundedProfit)}
+                      {memberOutstandingLoan > 0 ? ` / ঋণ ${formatBengaliCurrency(memberOutstandingLoan)}` : ''}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPendingProfitChoice(false)}
+                  className={`w-full text-left p-3.5 rounded-xl border-2 transition cursor-pointer flex items-start gap-3 ${
+                    !pendingProfitChoice
+                      ? 'border-[#0C2B57] bg-[#F3F7FC]'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    !pendingProfitChoice ? 'border-[#0C2B57] bg-[#0C2B57]' : 'border-slate-400'
+                  }`}>
+                    {!pendingProfitChoice && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                  </div>
+                  <div className="space-y-0.5 text-xs">
+                    <p className="font-extrabold text-[#0C2B57] flex items-center gap-1.5">
+                      <EyeOff className="h-3.5 w-3.5 text-slate-500" />
+                      <span>না, “লভ্যাংশ ও বকেয়া” হাইড (গোপন) করুন</span>
+                    </p>
+                    <p className="text-[11px] text-slate-600 font-sans">
+                      ছবি ও পিডিএফ থেকে লভ্যাংশ ও বকেয়া বাদ থাকবে (বদলে নিবন্ধন তারিখ দেখাবে)।
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+              <button
+                type="button"
+                disabled={isExportingImage}
+                onClick={() => setExportPermissionModal(null)}
+                className="py-2.5 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer disabled:opacity-50"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={isExportingImage}
+                onClick={() => handleConfirmExportWithPermission('png')}
+                className={`flex-1 py-2.5 px-3 rounded-xl font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-60 ${
+                  exportPermissionModal.format === 'png'
+                    ? 'bg-[#0F213E] hover:bg-[#1A3561] text-white shadow-sm'
+                    : 'bg-[#F7F5EE] hover:bg-[#EFECE1] text-[#0F213E] border border-[#CBD5E1]'
+                }`}
+              >
+                <ImageIcon className="h-4 w-4 text-[#D8A24A]" />
+                <span>{isExportingImage ? 'তৈরি হচ্ছে...' : 'ছবি (PNG)'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isExportingImage}
+                onClick={() => handleConfirmExportWithPermission('pdf')}
+                className={`flex-1 py-2.5 px-3 rounded-xl font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-60 ${
+                  exportPermissionModal.format === 'pdf'
+                    ? 'bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] shadow-sm'
+                    : 'bg-[#F7F5EE] hover:bg-[#EFECE1] text-[#0F213E] border border-[#CBD5E1]'
+                }`}
+              >
+                <Printer className="h-4 w-4" />
+                <span>নেটিভ প্রিন্ট (PDF)</span>
               </button>
             </div>
           </motion.div>
@@ -1718,143 +1983,152 @@ export default function Members({
 
       {/* Printable Statement PDF Preview Modal */}
       {isStatementPreviewOpen && selectedMember && (
-        <div className="fixed inset-0 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 overflow-y-auto">
-          <motion.div 
+        <div className="fixed inset-0 bg-[#091428]/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
+          <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="bg-white rounded-2xl shadow-2xl border border-emerald-100 max-w-2xl w-full p-6 space-y-5 relative my-8"
+            className="bg-white rounded-2xl shadow-2xl border border-[#E2E7F0] max-w-4xl w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 relative"
           >
-            <div className="flex justify-between items-center border-b border-stone-150 pb-3">
-              <h3 className="font-extrabold text-sm text-stone-950 flex items-center gap-2">
-                <Notebook className="h-5 w-5 text-emerald-800 animate-pulse" />
-                <span>সদস্য খতিয়ান বিবরণী পত্র (পিডিএফ ও প্রিন্ট প্রিভিউ)</span>
+            <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200 pb-3">
+              <h3 className="font-extrabold text-sm text-[#0F213E] flex items-center gap-2">
+                <Notebook className="h-5 w-5 text-[#C6933A]" />
+                <span>সদস্য পাসবই বিবরণী পত্র (A4 প্রিন্ট ও PDF)</span>
               </h3>
-              <button 
-                onClick={() => setIsStatementPreviewOpen(false)}
-                className="text-stone-500 hover:text-stone-850 px-3 py-1 text-xs font-bold rounded-lg bg-stone-100 cursor-pointer"
-              >
-                বন্ধ করুন
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowProfitAndDueInPassbook((prev) => !prev)}
+                  className="py-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-bold text-[#0C2B57] flex items-center gap-1 cursor-pointer"
+                >
+                  {showProfitAndDueInPassbook ? <Eye className="h-3.5 w-3.5 text-[#C6933A]" /> : <EyeOff className="h-3.5 w-3.5 text-slate-500" />}
+                  <span>{showProfitAndDueInPassbook ? 'লভ্যাংশ ও বকেয়া: চালু' : 'লভ্যাংশ ও বকেয়া: হাইড'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsStatementPreviewOpen(false)}
+                  className="text-slate-600 hover:text-[#0F213E] px-3 py-1 text-xs font-bold rounded-lg bg-slate-100 cursor-pointer"
+                >
+                  বন্ধ করুন
+                </button>
+              </div>
             </div>
 
-            {/* Simulating the print document view */}
-            <div id="member-statement-print-view" className="border border-stone-200 rounded-xl p-5 bg-stone-50/50 space-y-4 max-h-[60vh] overflow-y-auto shadow-inner text-stone-900">
-              <div className="flex flex-col items-center text-center border-b border-dashed border-emerald-900/20 pb-4 mb-4">
-                <div className="flex items-center justify-center gap-3 mb-2">
-                  {shmLogo && (
-                    <img 
-                      src={shmLogo} 
-                      alt="Logo" 
-                      className="h-10 w-10 object-contain rounded-lg shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                  )}
-                  <div className="text-left">
-                    <h4 className="font-black text-md text-emerald-990">অধ্যক্ষ ছৈয়দ শামশুল হুদা(রাঃ) স্মৃতি সংসদ</h4>
-                    <p className="text-[9px] text-stone-550 font-sans font-bold">সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।</p>
+            <div className="overflow-x-auto">
+              <div id="member-statement-print-view" className="w-[794px] mx-auto p-[18mm] box-border bg-white">
+                <div className="passbook-outer-frame w-full min-h-[252mm] h-auto box-border border-[2.5px] border-[#0C2B57] rounded-[18px] p-1 bg-white flex flex-col">
+                  <div className="passbook-inner-frame flex-1 box-border border-[1.5px] border-[#0C2B57] rounded-[13px] p-6 space-y-4 text-[#0C2B57]">
+                  <div className="text-center border-b border-slate-200 pb-3.5">
+                    <h4 className="font-bold text-lg text-[#0C2B57] leading-[1.4]">অধ্যক্ষ ছৈয়দ শামশুল হুদা(রা:) স্মৃতি সংসদ</h4>
+                    <p className="text-[11px] text-slate-500 font-semibold leading-[1.5]">সোনারগাঁও, ধামাইর হাট, রাঙ্গুনিয়া, চট্টগ্রাম।</p>
+                    <span className="inline-block mt-1.5 bg-[#F8FAFC] text-[#0C2B57] text-[11px] px-3.5 py-1 rounded-full font-bold border border-slate-200 shadow-2xs leading-[1.5]">
+                      সদস্যের সঞ্চয়, লভ্যাংশ ও এককালীন ঋণের পাসবই বিবরণী
+                    </span>
+                  </div>
+
+                  <div className="border border-[#D8E1EC] rounded-lg overflow-visible bg-white">
+                    <table className="passbook-info-grid w-full border-collapse text-xs">
+                      <tbody>
+                        <tr className="passbook-info-row passbook-info-row-first border-b border-[#E5ECF4]">
+                          <td className="passbook-meta-cell text-slate-500 font-medium w-[18%] border-r border-[#E5ECF4] align-top">সদস্যের নাম:</td>
+                          <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[32%] border-r border-[#E5ECF4] align-top">{selectedMember.name}</td>
+                          <td className="passbook-meta-cell text-slate-500 font-medium w-[18%] border-r border-[#E5ECF4] align-top">ঠিকানা:</td>
+                          <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans w-[32%] align-top">{selectedMember.address}</td>
+                        </tr>
+                        <tr className="passbook-info-row border-b border-[#E5ECF4]">
+                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">সদস্য নম্বর:</td>
+                          <td className="passbook-meta-cell passbook-meta-value font-bold font-sans border-r border-[#E5ECF4] align-top">{toBanglaNumber(selectedMember.id)}</td>
+                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">হিসাব নম্বর:</td>
+                          <td className="passbook-meta-cell passbook-meta-value font-bold font-sans align-top">{getDigitalIdForMember(selectedMember)}</td>
+                        </tr>
+                        <tr className="passbook-info-row">
+                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">মোবাইল নম্বর:</td>
+                          <td className="passbook-meta-cell passbook-meta-value font-bold text-slate-900 font-sans border-r border-[#E5ECF4] align-top">{toBanglaNumber(selectedMember.mobile)}</td>
+                          <td className="passbook-meta-cell text-slate-500 font-medium border-r border-[#E5ECF4] align-top">নিট সঞ্চয় স্থিতি:</td>
+                          <td className="passbook-meta-cell passbook-meta-value font-bold font-sans align-top">{formatBengaliCurrency(memberBalanceAll)}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="overflow-hidden rounded-lg border border-[#0C2B57]">
+                    <table className="w-full border-collapse text-[11px]">
+                      <thead>
+                        <tr className="bg-[#0C2B57] text-white">
+                          <th className="py-2 px-2.5 border-r border-white/15 text-center">তারিখ</th>
+                          <th className="py-2 px-2.5 border-r border-white/15 text-right">এককালীন ঋণ প্রদান</th>
+                          <th className="py-2 px-2.5 border-r border-white/15 text-right">ঋণ ফেরত</th>
+                          <th className="py-2 px-2.5 border-r border-white/15 text-right">সঞ্চয় জমা</th>
+                          <th className="py-2 px-2.5 border-r border-white/15 text-right">সঞ্চয় ফেরত</th>
+                          <th className="py-2 px-2.5 text-right">ব্যালেন্স</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#D6E1EE] font-sans">
+                        {unifiedPassbookRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-6 text-center text-slate-400 italic">কোনো লেনদেন পাওয়া যায়নি</td>
+                          </tr>
+                        ) : (
+                          unifiedPassbookRows.map((row, idx) => (
+                            <tr key={row.id} className={idx % 2 === 1 ? 'bg-[#EDF3FA]' : 'bg-white'}>
+                              <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-center whitespace-nowrap font-semibold text-slate-800">{formatPassbookDate(row.date)}</td>
+                              <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums">{formatPassbookAmount(row.loanAmt)}</td>
+                              <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums">{formatPassbookAmount(row.loanRecAmt)}</td>
+                              <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums">{formatPassbookAmount(row.depositAmt)}</td>
+                              <td className="py-1.5 px-2.5 border-r border-[#D6E1EE] text-right font-semibold tabular-nums">{formatPassbookAmount(row.returnAmt)}</td>
+                              <td className="py-1.5 px-2.5 text-right font-extrabold tabular-nums">{formatBengaliCurrency(row.balance)}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-[#0C2B57] text-white font-bold">
+                          <td className="py-2 px-2.5 text-center border-r border-white/15">সর্বমোট</td>
+                          <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums">{formatPassbookAmount(periodLoanDisbursed)}</td>
+                          <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums">{formatPassbookAmount(periodLoanRecovered)}</td>
+                          <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums">{formatPassbookAmount(memberTotalDeposited)}</td>
+                          <td className="py-2 px-2.5 text-right border-r border-white/15 tabular-nums">{formatPassbookAmount(memberTotalReturned)}</td>
+                          <td className="py-2 px-2.5 text-right tabular-nums">{formatBengaliCurrency(memberBalance)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+
+                  <div className="border-t border-dashed border-slate-300 pt-7 grid grid-cols-2 gap-6 text-center text-[10.5px] font-bold text-slate-600">
+                    <div>
+                      <div className="w-36 mx-auto border-t border-slate-400 pt-1">হিসাবরক্ষক / কোষাধ্যক্ষের স্বাক্ষর</div>
+                    </div>
+                    <div>
+                      <div className="w-36 mx-auto border-t border-slate-400 pt-1">সভাপতি / সম্পাদকের স্বাক্ষর</div>
+                    </div>
+                  </div>
                   </div>
                 </div>
-                <span className="inline-block mt-1 bg-emerald-50 text-emerald-800 text-[10.5px] px-3 py-1 rounded-md font-bold border border-emerald-250">
-                  অফিসিয়াল খতিয়ান ও বার্ষিক হিসাব বিবরণী
-                </span>
-              </div>
-
-              {/* Personal dossier fields */}
-              <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
-                <div>
-                  <span className="text-stone-500 font-bold">সম্মানিত সদস্য:</span>{' '}
-                  <span className="font-extrabold text-stone-900">{selectedMember.name}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-emerald-800 font-extrabold">ডিজিটাল আইডি নম্বর:</span>{' '}
-                  <span className="font-black bg-emerald-900 text-amber-300 border border-emerald-950 px-1.5 py-0.5 rounded font-mono text-[11.5px] ml-1">
-                    {getDigitalIdForMember(selectedMember)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-stone-500 font-bold">সদস্য আইডি:</span>{' '}
-                  <span className="font-extrabold text-stone-900 font-sans">{toBanglaNumber(selectedMember.id)}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-stone-500 font-bold">মোবাইল ফোন:</span>{' '}
-                  <span className="font-bold text-stone-900 font-sans">{selectedMember.mobile}</span>
-                </div>
-                <div>
-                  <span className="text-stone-500 font-bold">ঠিকানা / গ্রাম:</span>{' '}
-                  <span className="font-bold text-stone-900">{selectedMember.address}</span>
-                </div>
-                <div>
-                  <span className="text-stone-500 font-bold">নিবন্ধন তারিখ:</span>{' '}
-                  <span className="font-semibold font-sans text-stone-950">{toBanglaNumber(selectedMember.createdAt)}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-amber-850 font-bold">সময়কাল ফিল্টার:</span>{' '}
-                  <span className="font-bold text-amber-900">
-                    {selectedPeriod === 'all' ? 'সব সময়কাল' : selectedPeriod === 'prior' ? 'পূর্বের' : '১২ই মার্চ পর'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Financial KPI stats boxes */}
-              <div className="grid grid-cols-3 gap-3 pt-2">
-                <div className="bg-emerald-50/60 border border-emerald-250 p-2.5 rounded-lg text-center">
-                  <span className="text-[10px] text-emerald-950/70 block font-bold leading-none">নিট সঞ্চয় আমানত</span>
-                  <span className="text-xs font-black text-emerald-800 block font-sans mt-1.5">
-                    {formatBengaliCurrency(memberBalanceAll)}
-                  </span>
-                </div>
-                <div className="bg-amber-500/5 border border-amber-500/25 p-2.5 rounded-lg text-center">
-                  <span className="text-[10px] text-slate-500 block font-bold leading-none">আনুপাতিক লভ্যাংশ</span>
-                  <span className="text-xs font-black text-amber-705 block font-sans mt-1.5">
-                    {formatBengaliCurrency(roundedProfit)}
-                  </span>
-                </div>
-                <div className="bg-red-50/50 border border-red-200 p-2.5 rounded-lg text-center">
-                  <span className="text-[10px] text-red-950/70 block font-bold leading-none">বকেয়া ধার বা ঋণ</span>
-                  <span className="text-xs font-black text-red-600 block font-sans mt-1.5">
-                    {formatBengaliCurrency(memberOutstandingLoan)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Net claim status box */}
-              <div className="bg-gradient-to-r from-emerald-950 to-green-905 text-white rounded-xl p-3.5 border border-emerald-950 flex justify-between items-center">
-                <div className="space-y-0.5">
-                  <span className="text-[9.5px] text-emerald-250 block font-bold uppercase tracking-wider">সদস্যের নিট প্রদেয়/প্রাপ্যমান</span>
-                  <p className="text-[10px] text-stone-300 leading-snug">সূত্র: (নিট সঞ্চয় + লভ্যাংশ) - বকেয়া ঋণ</p>
-                </div>
-                <span className="text-md font-black text-amber-300 font-sans">
-                  {formatBengaliCurrency(memberBalanceAll + roundedProfit - memberOutstandingLoan)}
-                </span>
-              </div>
-
-              {/* Informative summary bullet points */}
-              <div className="text-[10px] text-stone-500 border-t border-dashed border-stone-200 pt-3 relative">
-                <p className="italic">💡 "পিডিএফ ও প্রিন্ট করুন" বাটনে ক্লিক করলে ব্রাউজারের প্রিন্ট ডায়ালগ ওপেন হবে। সেখান থেকে আপনি সরাসরি কাগজী প্রিন্ট নিতে পারেন অথবা <strong>"Save as PDF"</strong> সিলেক্ট করে ফাইলটি ডাউনলোড করে সোশ্যাল মিডিয়ায় শেয়ার করতে পারেন।</p>
               </div>
             </div>
 
-            {/* Action buttons footer */}
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full">
               <button
-                onClick={handlePrintStatement}
-                className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1 shadow-md active:scale-95"
+                type="button"
+                onClick={() => handlePrintStatement(showProfitAndDueInPassbook)}
+                className="flex-1 py-2.5 bg-[#0F213E] hover:bg-[#1A3561] text-white font-extrabold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
               >
-                <Printer className="h-4 w-4 text-white" />
+                <Printer className="h-4 w-4 text-[#D8A24A]" />
                 প্রিন্ট ও পিডিএফ
               </button>
-              
+
               <button
-                onClick={() => downloadElementAsImage("member-statement-print-view", `সদস্য_বিবরণী_${selectedMember.name}`)}
-                className="flex-1 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1 shadow-md active:scale-95"
+                type="button"
+                onClick={() => downloadElementAsImage('member-statement-print-view', `সদস্য_বিবরণী_A4_${selectedMember.name}`, { width: 794, minHeight: 1123 })}
+                className="flex-1 py-2.5 bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] font-extrabold text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
               >
-                <ImageIcon className="h-4 w-4 text-white" />
+                <ImageIcon className="h-4 w-4" />
                 ছবি ডাউনলোড (PNG)
               </button>
-              
+
               <button
+                type="button"
                 onClick={() => setIsStatementPreviewOpen(false)}
-                className="w-24 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs rounded-xl cursor-pointer transition border border-stone-200"
+                className="w-24 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer transition border border-slate-200"
               >
                 বাতিল
               </button>
@@ -1865,37 +2139,37 @@ export default function Members({
 
       {/* Floating Posting Transaction Modal popup */}
       {isPostingModalOpen && selectedMember && (
-        <div className="fixed inset-0 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center z-[60] p-4 animate-fade-in">
-          <motion.div 
+        <div className="fixed inset-0 bg-[#091428]/60 backdrop-blur-xs flex items-center justify-center z-[60] p-4">
+          <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="bg-white rounded-2xl shadow-2xl border max-w-md w-full p-6 space-y-4 relative"
+            className="bg-white rounded-2xl shadow-2xl border border-[#E2E7F0] max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 relative"
           >
-            <div className="flex justify-between items-center border-b pb-2.5">
-              <h3 className="font-bold text-sm text-stone-950 flex items-center gap-1.5">
-                <PlusCircle className="h-5 w-5 text-emerald-800" />
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2.5">
+              <h3 className="font-bold text-sm text-[#0F213E] flex items-center gap-1.5">
+                <PlusCircle className="h-5 w-5 text-[#C6933A]" />
                 লেনদেন পোস্টিং ({selectedMember.name})
               </h3>
-              <button 
+              <button
+                type="button"
                 onClick={() => setIsPostingModalOpen(false)}
-                className="text-stone-500 hover:text-stone-850 px-2.5 py-1 text-xs font-bold rounded-lg bg-stone-100 cursor-pointer"
+                className="text-slate-600 hover:text-[#0F213E] px-2.5 py-1 text-xs font-bold rounded-lg bg-slate-100 cursor-pointer"
               >
                 বন্ধ করুন
               </button>
             </div>
 
             <form onSubmit={handlePostDeposit} className="space-y-4">
-              {/* Mode Selection */}
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1">লেনদেন ক্যাটাগরি *</label>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">লেনদেন ক্যাটাগরি *</label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setPostingCategory('deposit')}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                      postingCategory === 'deposit' 
-                        ? 'bg-emerald-900 border-emerald-955 text-amber-300 shadow-sm font-black' 
-                        : 'bg-stone-50 text-stone-700 border-stone-250 hover:bg-stone-100'
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                      postingCategory === 'deposit'
+                        ? 'bg-[#0F213E] border-[#0F213E] text-[#D8A24A] shadow-sm font-black'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     আমানত / সঞ্চয়
@@ -1903,77 +2177,75 @@ export default function Members({
                   <button
                     type="button"
                     onClick={() => setPostingCategory('loan')}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                      postingCategory === 'loan' 
-                        ? 'bg-amber-600 border-amber-700 text-white shadow-sm font-black' 
-                        : 'bg-stone-50 text-stone-700 border-stone-250 hover:bg-stone-100'
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                      postingCategory === 'loan'
+                        ? 'bg-[#C6933A] border-[#C6933A] text-[#0F213E] shadow-sm font-black'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    ধার / ঋণ (Loan)
+                    এককালীন ঋণ
                   </button>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Action Type */}
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1">লেনদেনের ধরন *</label>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">লেনদেনের ধরন *</label>
                   {postingCategory === 'deposit' ? (
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => setDepType('deposit')}
-                        className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                          depType === 'deposit' 
-                            ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm' 
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-250 hover:bg-emerald-100'
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                          depType === 'deposit'
+                            ? 'bg-emerald-700 border-emerald-800 text-white shadow-sm'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                         }`}
                       >
-                         আমানত আদায় (+)
+                        সঞ্চয় জমা (+)
                       </button>
                       <button
                         type="button"
                         onClick={() => setDepType('return')}
-                        className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                          depType === 'return' 
-                            ? 'bg-red-650 border-red-700 text-white shadow-sm' 
-                            : 'bg-red-50 text-red-805 border-red-200 hover:bg-red-100'
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                          depType === 'return'
+                            ? 'bg-red-600 border-red-700 text-white shadow-sm'
+                            : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
                         }`}
                       >
-                         আমানত ফেরত (-)
+                        সঞ্চয় ফেরত (-)
                       </button>
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
-                       <button
-                         type="button"
-                         onClick={() => setLoanType('give')}
-                         className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                           loanType === 'give' 
-                             ? 'bg-amber-500 border-amber-600 text-white shadow-sm' 
-                             : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
-                         }`}
-                       >
-                         ঋণ প্রদান (-)
-                       </button>
-                       <button
-                         type="button"
-                         onClick={() => setLoanType('receive')}
-                         className={`py-2 px-3 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                           loanType === 'receive' 
-                             ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm' 
-                             : 'bg-emerald-50 text-emerald-850 border-emerald-200 hover:bg-emerald-100'
-                         }`}
-                       >
-                         ঋণ ফেরত আদায় (+)
-                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setLoanType('give')}
+                        className={`py-2 px-2 rounded-xl text-[11px] font-bold transition-all border cursor-pointer ${
+                          loanType === 'give'
+                            ? 'bg-red-600 border-red-700 text-white shadow-sm'
+                            : 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'
+                        }`}
+                      >
+                        এককালীন ঋণ প্রদান (-)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLoanType('receive')}
+                        className={`py-2 px-2 rounded-xl text-[11px] font-bold transition-all border cursor-pointer ${
+                          loanType === 'receive'
+                            ? 'bg-emerald-700 border-emerald-800 text-white shadow-sm'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                        }`}
+                      >
+                        ঋণ ফেরত পরিশোধ (+)
+                      </button>
                     </div>
                   )}
                 </div>
 
-                {/* Amount */}
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1">টাকার পরিমাণ (টাকা) *</label>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">টাকার পরিমাণ (টাকা) *</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -1981,68 +2253,68 @@ export default function Members({
                     placeholder="উদাঃ ৫০০০"
                     value={depAmount}
                     onChange={(e) => setDepAmount(cleanAndConvertDigits(e.target.value))}
-                    className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                    className="w-full text-xs font-sans px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Entry Date */}
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1">তারিখ *</label>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">তারিখ *</label>
                   <input
                     type="date"
                     required
                     value={depDate}
                     onChange={(e) => setDepDate(e.target.value)}
-                    className="w-full text-xs font-sans px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50"
+                    className="w-full text-xs font-sans px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-slate-50"
                   />
                 </div>
 
-                {/* Requirement 7 Option Selection - Prior vs Since March 12, 2025 */}
                 <div>
-                  <label className="text-xs font-semibold text-gray-755 block mb-1">হিসাব বিভাজন ক্যাটাগরি *</label>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">হিসাব বিভাজন ক্যাটাগরি *</label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setDepPeriod('since_12_march')}
-                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-all border flex flex-col items-center justify-center cursor-pointer ${
-                        depPeriod === 'since_12_march' 
-                          ? 'bg-amber-100 border-amber-400 text-amber-955 font-bold' 
-                          : 'bg-stone-50 text-stone-600 border-stone-200'
+                      className={`py-2 px-2.5 rounded-xl text-xs font-semibold transition-all border flex flex-col items-center justify-center cursor-pointer ${
+                        depPeriod === 'since_12_march'
+                          ? 'bg-[#FDF8EC] border-[#C6933A] text-[#0F213E] font-bold'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight">১২ মার্চ থেকে</span>
-                      <span className="text-[8px] opacity-80 leading-tight">নতুন হিসাব</span>
+                      <span className="text-[10px] leading-tight">{activePeriodLabels.sinceShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.sinceDesc}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setDepPeriod('prior')}
-                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-all border flex flex-col items-center justify-center cursor-pointer ${
-                        depPeriod === 'prior' 
-                          ? 'bg-amber-100 border-amber-400 text-amber-955 font-bold' 
-                          : 'bg-stone-50 text-stone-600 border-stone-200'
+                      className={`py-2 px-2.5 rounded-xl text-xs font-semibold transition-all border flex flex-col items-center justify-center cursor-pointer ${
+                        depPeriod === 'prior'
+                          ? 'bg-[#FDF8EC] border-[#C6933A] text-[#0F213E] font-bold'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight">পুরাতন হিসাব</span>
-                      <span className="text-[8px] opacity-80 leading-tight">১২ মার্চের পূর্বের</span>
+                      <span className="text-[10px] leading-tight">{activePeriodLabels.priorShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.priorDesc}</span>
                     </button>
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1">সংক্ষিপ্ত বিবরণ/নোট</label>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">সংক্ষিপ্ত বিবরণ/নোট</label>
                 <input
                   type="text"
                   placeholder={
                     postingCategory === 'deposit'
-                      ? 'উদাঃ ২০২৫ সালের এপ্রিল আমানত আদায়'
-                      : (loanType === 'give' ? 'উদাঃ নতুন ব্যবসা লোন' : 'উদাঃ ঋণের কিস্তি আদায়')
+                      ? 'উদাঃ মাসিক সঞ্চয় জমা'
+                      : loanType === 'give'
+                      ? 'উদাঃ এককালীন ঋণ প্রদান'
+                      : 'উদাঃ এককালীন ঋণ ফেরত পরিশোধ'
                   }
                   value={depNote}
                   onChange={(e) => setDepNote(e.target.value)}
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50"
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-slate-50"
                 />
               </div>
 
@@ -2050,13 +2322,13 @@ export default function Members({
                 <button
                   type="button"
                   onClick={() => setIsPostingModalOpen(false)}
-                  className="w-1/3 py-2.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs border border-stone-300 cursor-pointer"
+                  className="w-1/3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-300 cursor-pointer"
                 >
                   বাতিল
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-950 font-bold text-white text-xs border-b-2 border-emerald-955 shadow flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-[#0F213E] hover:bg-[#1A3561] font-bold text-white text-xs shadow flex items-center justify-center gap-2 cursor-pointer"
                 >
                   পোস্টিং নিশ্চিত করুন
                 </button>
@@ -2071,106 +2343,103 @@ export default function Members({
         {viewMode === 'profile' && selectedMember ? (
           renderProfileFullScreen()
         ) : (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="grid grid-cols-1 lg:grid-cols-12 gap-6"
+            className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6"
           >
-            
             {/* Left Section: Member Register & Search (5 Columns on Large screens) */}
             <div className={`${isAdmin ? 'lg:col-span-5' : 'lg:col-span-12 lg:max-w-3xl lg:mx-auto'} space-y-3 w-full`}>
-              
-              {/* Compact row with Selected Period indicator/selector and Add Member button */}
-              <div className="flex items-center justify-between gap-3 bg-stone-50 border border-emerald-150 p-2 sm:p-2.5 rounded-xl">
-                <div className="flex items-center gap-1.5 text-stone-700 font-bold text-[10.5px]">
-                  <Calendar className="h-3.5 w-3.5 text-emerald-800 shrink-0" />
+              <div className="flex items-center justify-between gap-3 bg-white border border-[#E2E7F0] p-2.5 rounded-xl shadow-2xs">
+                <div className="flex items-center gap-1.5 text-[#0F213E] font-bold text-[11px]">
+                  <Calendar className="h-3.5 w-3.5 text-[#C6933A] shrink-0" />
                   <span>সময়কাল:</span>
-                  <span className="bg-amber-100 text-amber-955 border border-amber-300 px-2 py-0.5 rounded-md text-[9.5px] font-black">
-                    {selectedPeriod === 'all' ? 'যৌথ (সব)' : selectedPeriod === 'prior' ? 'পুরাতন' : '১২ মার্চ পর'}
+                  <span className="bg-[#FDF8EC] text-[#0F213E] border border-[#C6933A]/50 px-2 py-0.5 rounded-md text-[10px] font-black">
+                    {selectedPeriod === 'all' ? activePeriodLabels.allShort : selectedPeriod === 'prior' ? activePeriodLabels.priorShort : activePeriodLabels.sinceShort}
                   </span>
                 </div>
 
                 {isAdmin && !isRegisterFormOpen && (
                   <button
+                    type="button"
                     onClick={() => setIsRegisterFormOpen(true)}
-                    className="py-1 px-2.5 rounded-lg bg-natural-green hover:bg-natural-green/95 text-white font-extrabold text-[10.5px] transition-all flex items-center gap-1 cursor-pointer shadow-xs border border-emerald-900"
+                    className="py-1.5 px-3 rounded-xl bg-[#0F213E] hover:bg-[#1A3561] text-white font-extrabold text-[11px] transition-all flex items-center gap-1 cursor-pointer shadow-xs"
                   >
-                    <UserPlus className="h-3 w-3 text-natural-gold" />
+                    <UserPlus className="h-3.5 w-3.5 text-[#D8A24A]" />
                     <span>+ সদস্য</span>
                   </button>
                 )}
               </div>
 
-              {/* Member Registration Widget */}
               {isAdmin && isRegisterFormOpen && (
-                <div className="bg-white rounded-xl shadow-md border border-emerald-100 p-4">
-                  <div className="flex items-center justify-between mb-3 border-b border-stone-100 pb-1.5">
-                    <h3 className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                      <UserPlus className="h-4 w-4 text-emerald-600" />
+                <div className="bg-white rounded-2xl shadow-md border border-[#E2E7F0] p-4">
+                  <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
+                    <h3 className="text-xs font-bold text-[#0F213E] flex items-center gap-1.5">
+                      <UserPlus className="h-4 w-4 text-[#C6933A]" />
                       নতুন সদস্য নিবন্ধন
                     </h3>
                     <button
                       type="button"
                       onClick={() => setIsRegisterFormOpen(false)}
-                      className="text-[10px] text-red-650 hover:text-red-800 font-bold px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 transition-all cursor-pointer"
+                      className="text-[11px] text-red-600 hover:text-red-800 font-bold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 transition-all cursor-pointer"
                     >
                       বাতিল
                     </button>
                   </div>
                   <form onSubmit={handleRegisterMember} className="space-y-3">
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="text-[10px] font-semibold text-gray-700 block mb-0.5">সদস্য আইডি (ID) *</label>
+                        <label className="text-[11px] font-semibold text-slate-700 block mb-1">সদস্য আইডি (ID) *</label>
                         <input
                           type="text"
                           required
                           placeholder="উদাঃ 1006"
                           value={newMemberId}
                           onChange={(e) => setNewMemberId(cleanAndConvertId(e.target.value))}
-                          className="w-full text-xs font-sans px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          className="w-full text-xs font-sans px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white"
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] font-semibold text-gray-700 block mb-0.5">সদস্যের নাম *</label>
+                        <label className="text-[11px] font-semibold text-slate-700 block mb-1">সদস্যের নাম *</label>
                         <input
                           type="text"
                           required
                           placeholder="উদাঃ মোঃ শামীম হোসেন"
                           value={newMemberName}
                           onChange={(e) => setNewMemberName(e.target.value)}
-                          className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white"
                         />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="text-[10px] font-semibold text-gray-700 block mb-0.5">মোবাইল নাম্বার *</label>
+                        <label className="text-[11px] font-semibold text-slate-700 block mb-1">মোবাইল নাম্বার *</label>
                         <input
                           type="tel"
                           required
                           placeholder="উদাঃ 017XXXXXXXX"
                           value={newMemberMobile}
                           onChange={(e) => setNewMemberMobile(cleanAndConvertId(e.target.value))}
-                          className="w-full text-xs font-sans px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          className="w-full text-xs font-sans px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white"
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] font-semibold text-gray-700 block mb-0.5">ঠিকানা</label>
+                        <label className="text-[11px] font-semibold text-slate-700 block mb-1">ঠিকানা</label>
                         <input
                           type="text"
                           placeholder="উদাঃ ছৈলা গ্রাম"
                           value={newMemberAddress}
                           onChange={(e) => setNewMemberAddress(e.target.value)}
-                          className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white"
                         />
                       </div>
                     </div>
                     <button
                       type="submit"
-                      className="w-full text-xs py-1.5 px-3 rounded-lg bg-emerald-755 text-white font-bold hover:bg-emerald-800 hover:shadow-xs transition-all flex items-center justify-center gap-1.5 border-b-2 border-emerald-990 cursor-pointer"
+                      className="w-full text-xs py-2.5 px-3 rounded-xl bg-[#0F213E] text-white font-bold hover:bg-[#1A3561] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <PlusCircle className="h-3.5 w-3.5" />
+                      <PlusCircle className="h-4 w-4 text-[#D8A24A]" />
                       নিবন্ধন সম্পন্ন করুন
                     </button>
                   </form>
@@ -2178,10 +2447,8 @@ export default function Members({
               )}
 
               {/* Member Search / Selector Widget */}
-              <div className="bg-white rounded-xl shadow border border-emerald-100 p-3 sm:p-4 flex flex-col lg:h-[840px] md:h-[720px] h-[550px]">
-                
-                {/* Search input field */}
-                <div className="relative mb-2.5">
+              <div className="bg-white rounded-2xl shadow-sm border border-[#E2E7F0] p-3 sm:p-4 flex flex-col lg:h-[780px] h-[540px]">
+                <div className="relative mb-3">
                   <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
                     <Search className="h-4 w-4" />
                   </span>
@@ -2190,21 +2457,18 @@ export default function Members({
                     placeholder="আইডি, নাম বা মোবাইল নাম্বার খুঁজুন..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full text-xs pl-9 pr-4 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                    className="w-full text-xs pl-9 pr-4 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F213E] bg-white"
                   />
                 </div>
 
-                {/* List with scrollbar */}
-                <div className="flex-1 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
                   {filteredMembers.length === 0 ? (
-                    <div className="text-center py-8 text-gray-400 text-xs text-stone-500">
+                    <div className="text-center py-8 text-slate-500 text-xs">
                       কোন সদস্য পাওয়া যায়নি!
                     </div>
                   ) : (
                     filteredMembers.map((member) => {
                       const isSelected = member.id === selectedMemberId;
-                      
-                      // Calculate active member balance dynamically
                       const memberDeps = deposits.filter(d => d.memberId === member.id);
                       const depSum = memberDeps.filter(d => d.type === 'deposit').reduce((s, i) => s + i.amount, 0);
                       const retSum = memberDeps.filter(d => d.type === 'return').reduce((s, i) => s + i.amount, 0);
@@ -2215,20 +2479,22 @@ export default function Members({
                           key={member.id}
                           onClick={() => {
                             setSelectedMemberId(member.id);
+                            if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                              setViewMode('profile');
+                            }
                           }}
-                          className={`w-full text-left p-1.5 sm:p-2 rounded-lg border transition-all flex items-center justify-between group cursor-pointer ${
-                            isSelected 
-                              ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs animate-pulse-subtle' 
-                              : 'bg-white hover:bg-slate-50 border-slate-100'
+                          className={`w-full text-left p-2 sm:p-2.5 rounded-xl border transition-all flex items-center justify-between group cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#0F213E] text-white border-[#C6933A] shadow-sm'
+                              : 'bg-white hover:bg-slate-50 border-slate-200'
                           }`}
-                          title="সদস্য প্রোফাইল ও বিবরণী ওপেন করুন"
+                          title="সদস্য পাসবই ও প্রোফাইল ওপেন করুন"
                         >
-                          <div className="flex-1 flex items-center gap-2 text-left min-w-0">
-                            {renderAvatar(member, "h-7.5 w-7.5 text-[9.5px] shrink-0 font-bold")}
+                          <div className="flex-1 flex items-center gap-2.5 text-left min-w-0">
+                            {renderAvatar(member, 'h-9 w-9 text-[10px] shrink-0 font-bold')}
                             <div className="min-w-0">
-                              {/* Member Name with explicit detailed profile button next to it */}
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <p className={`font-extrabold text-[11.5px] transition-colors uppercase truncate ${isSelected ? 'text-white' : 'text-emerald-950'}`}>
+                                <p className={`font-extrabold text-xs uppercase truncate ${isSelected ? 'text-white' : 'text-[#0F213E]'}`}>
                                   {member.name}
                                 </p>
                                 <button
@@ -2238,30 +2504,28 @@ export default function Members({
                                     setSelectedMemberId(member.id);
                                     setViewMode('profile');
                                   }}
-                                  className={`text-[8px] px-1 py-0.2 rounded border transition-all flex items-center gap-0.5 cursor-pointer hover:scale-105 active:scale-95 shrink-0 ${
-                                    isSelected 
-                                      ? 'bg-emerald-700 border-emerald-500 text-amber-300 hover:bg-emerald-800 font-bold' 
-                                      : 'bg-emerald-50 border-emerald-150 text-emerald-850 hover:bg-emerald-100 font-bold'
+                                  className={`text-[9px] px-1.5 py-0.5 rounded border transition-all flex items-center gap-0.5 cursor-pointer shrink-0 font-bold ${
+                                    isSelected
+                                      ? 'bg-[#C6933A] border-[#D8A24A] text-[#0F213E]'
+                                      : 'bg-[#FDF8EC] border-[#C6933A]/40 text-[#0F213E] hover:bg-[#EFECE1]'
                                   }`}
-                                  title="সদস্য প্রোফাইল ও পাসবই বিবরণী ওপেন করুন"
                                 >
                                   পাসবই ↗
                                 </button>
                               </div>
-                              <p className={`text-[9px] font-sans ${isSelected ? 'text-emerald-100' : 'text-slate-500'} flex items-center flex-wrap gap-x-1 mt-0.5 leading-none`}>
+                              <p className={`text-[10px] font-sans ${isSelected ? 'text-slate-300' : 'text-slate-500'} flex items-center flex-wrap gap-x-1 mt-0.5 leading-none`}>
                                 <span>আইডি: <strong>{toBanglaNumber(member.id)}</strong></span>
                                 <span>•</span>
                                 <span>{member.mobile}</span>
                               </p>
                             </div>
                           </div>
-                          
-                          {/* Right Side Balance display */}
-                          <div className="text-right pl-1.5 select-none border-l border-stone-250/25 shrink-0 min-w-[65px]">
-                            <span className={`text-[10px] font-black font-sans block leading-none ${isSelected ? 'text-amber-300' : 'text-slate-900'}`}>
+
+                          <div className="text-right pl-2 select-none border-l border-slate-200/30 shrink-0 min-w-[70px]">
+                            <span className={`text-[11px] font-black font-sans block leading-none tabular-nums ${isSelected ? 'text-[#D8A24A]' : 'text-[#0F213E]'}`}>
                               {formatBengaliCurrency(bal)}
                             </span>
-                            <span className={`text-[8px] mt-0.5 block leading-none ${isSelected ? 'text-emerald-200' : 'text-stone-400'}`}>আমানত স্থিতি</span>
+                            <span className={`text-[9px] mt-0.5 block leading-none ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>সঞ্চয় স্থিতি</span>
                           </div>
                         </div>
                       );
@@ -2269,106 +2533,120 @@ export default function Members({
                   )}
                 </div>
               </div>
-
             </div>
 
-            {/* Right Section: Member Profile Details & Transaction Logging (7 Columns) */}
+            {/* Right Section: Selected Member Quick Ledger on Desktop */}
             <div className="lg:col-span-7">
-              
               {selectedMember ? (
-                <div className="space-y-6">
-                  
-
-
-                  {/* Member Transaction Ledger Log - Filtered */}
-                  <div className="bg-white rounded-xl shadow border border-emerald-100 p-5">
-                    <h4 className="text-xs font-bold text-gray-900 mb-3 flex items-center justify-between">
-                      <span className="flex items-center gap-1"><Notebook className="h-4 w-4 text-emerald-600" /> সদস্যের সঞ্চয় বিবরণী</span>
-                      <span className="text-[10px] text-gray-500 bg-slate-100 py-0.5 px-2.5 rounded-full">
-                        ফিল্টারকৃত মোট: {toBanglaNumber(selectedMemberDeposits.length)} টি এন্ট্রি
-                      </span>
-                    </h4>
-                    
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-slate-100 text-[10px] text-slate-500 bg-slate-50">
-                            <th className="py-2.5 px-2">তারিখ</th>
-                            <th className="py-2.5 px-2">বিবরণ / নোট</th>
-                            <th className="py-2.5 px-2 text-center">সময়কাল বিভাজন</th>
-                            <th className="py-2.5 px-2 text-right">আদায় (+)</th>
-                            <th className="py-2.5 px-2 text-right">ফেরত (-)</th>
-                            {isAdmin && <th className="py-2.5 px-2 text-right">অ্যাকশন</th>}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-xs">
-                          {selectedMemberDeposits.length === 0 ? (
-                            <tr>
-                              <td colSpan={isAdmin ? 6 : 5} className="py-8 text-center text-stone-400 text-xs italic">
-                                এই মেম্বারের ফিল্টার মেয়াদে কোনো আমানত লেনদেনের হিসাব মেলেনি!
-                              </td>
-                            </tr>
-                          ) : (
-                            selectedMemberDeposits
-                              .slice()
-                              .sort((a,b) => b.date.localeCompare(a.date))
-                              .map((d) => (
-                                <tr key={d.id} className="hover:bg-amber-50/20 transition-all">
-                                  <td className="py-2.5 px-2 font-sans text-[11px] font-medium text-slate-600">{toBanglaNumber(d.date)}</td>
-                                  <td className="py-2.5 px-2 max-w-[150px] truncate">{d.note}</td>
-                                  <td className="py-2.5 px-2 text-center">
-                                    <span className={`inline-block text-[9px] px-2 py-0.5 rounded-full font-bold ${
-                                      d.period === 'since_12_march' 
-                                        ? 'bg-amber-100 text-amber-800' 
-                                        : 'bg-stone-100 text-stone-700'
-                                    }`}>
-                                      {d.period === 'since_12_march' ? '১২ মার্চ হতে' : 'পুরাতন'}
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 px-2 text-right font-semibold text-emerald-700 font-sans">
-                                    {d.type === 'deposit' ? formatBengaliCurrency(d.amount) : '—'}
-                                  </td>
-                                  <td className="py-2.5 px-2 text-right font-semibold text-red-650 font-sans">
-                                    {d.type === 'return' ? formatBengaliCurrency(d.amount) : '—'}
-                                  </td>
-                                  {isAdmin && (
-                                    <td className="py-2.5 px-2 text-right scale-90 origin-right space-x-1 whitespace-nowrap">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleStartEditDeposit(d)}
-                                        className="p-1 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition cursor-pointer"
-                                        title="সম্পাদনা"
-                                      >
-                                        <Edit className="h-3 w-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setDeleteDepositItem(d)}
-                                        className="p-1 inline-flex items-center justify-center rounded bg-red-50 hover:bg-red-100 text-red-650 transition cursor-pointer"
-                                        title="মুছে ফেলুন"
-                                      >
-                                        <Trash2 className="h-3 w-3" />
-                                      </button>
-                                    </td>
-                                  )}
-                                </tr>
-                              ))
-                          )}
-                        </tbody>
-                      </table>
+                <div className="bg-white rounded-2xl shadow-sm border border-[#E2E7F0] p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {renderAvatar(selectedMember, 'h-11 w-11 text-xs shrink-0 font-bold')}
+                      <div className="min-w-0">
+                        <h4 className="text-sm font-extrabold text-[#0F213E] truncate">{selectedMember.name}</h4>
+                        <p className="text-[11px] text-slate-500 font-sans">
+                          সদস্য নং {toBanglaNumber(selectedMember.id)} • সঞ্চয় স্থিতি: <strong className="text-[#0F213E]">{formatBengaliCurrency(memberBalanceAll)}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setIsPostingModalOpen(true)}
+                          className="py-2 px-3 rounded-xl bg-[#C6933A] hover:bg-[#B3812D] text-[#0F213E] font-extrabold text-xs cursor-pointer flex items-center gap-1"
+                        >
+                          <PlusCircle className="h-3.5 w-3.5" />
+                          <span>পোস্টিং</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('profile')}
+                        className="py-2 px-3.5 rounded-xl bg-[#0F213E] hover:bg-[#1A3561] text-white font-bold text-xs cursor-pointer flex items-center gap-1"
+                      >
+                        <Notebook className="h-3.5 w-3.5 text-[#D8A24A]" />
+                        <span>সম্পূর্ণ পাসবই খুলুন ↗</span>
+                      </button>
                     </div>
                   </div>
 
+                  <div className="overflow-x-auto rounded-xl border border-[#CBD5E1]">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-[#0F213E] text-[10.5px] text-white">
+                          <th className="py-2.5 px-3">তারিখ</th>
+                          <th className="py-2.5 px-3">বিবরণ / নোট</th>
+                          <th className="py-2.5 px-3 text-center">সময়কাল</th>
+                          <th className="py-2.5 px-3 text-right">জমা (+)</th>
+                          <th className="py-2.5 px-3 text-right">ফেরত (-)</th>
+                          {isAdmin && <th className="py-2.5 px-3 text-right">অ্যাকশন</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {selectedMemberDeposits.length === 0 ? (
+                          <tr>
+                            <td colSpan={isAdmin ? 6 : 5} className="py-8 text-center text-slate-400 text-xs italic">
+                              এই মেম্বারের ফিল্টার মেয়াদে কোনো আমানত লেনদেনের হিসাব মেলেনি!
+                            </td>
+                          </tr>
+                        ) : (
+                          selectedMemberDeposits
+                            .slice()
+                            .sort((a, b) => b.date.localeCompare(a.date))
+                            .map((d) => (
+                              <tr key={d.id} className="hover:bg-[#F3F6FA] transition-all">
+                                <td className="py-2.5 px-3 font-sans text-[11px] font-medium text-slate-600 whitespace-nowrap">{toBanglaNumber(d.date)}</td>
+                                <td className="py-2.5 px-3 max-w-[160px] truncate font-medium text-[#0F213E]">{d.note}</td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <span className={`inline-block text-[9.5px] px-2 py-0.5 rounded-full font-bold ${
+                                    d.period === 'since_12_march'
+                                      ? 'bg-[#FDF8EC] text-[#8C6219] border border-[#C6933A]/40'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}>
+                                    {d.period === 'since_12_march' ? activePeriodLabels.sinceShort : activePeriodLabels.priorShort}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-emerald-700 font-sans whitespace-nowrap">
+                                  {d.type === 'deposit' ? formatBengaliCurrency(d.amount) : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-red-600 font-sans whitespace-nowrap">
+                                  {d.type === 'return' ? formatBengaliCurrency(d.amount) : '—'}
+                                </td>
+                                {isAdmin && (
+                                  <td className="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditDeposit(d)}
+                                      className="p-1.5 inline-flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#FDF8EC] text-[#0F213E] transition cursor-pointer"
+                                      title="সম্পাদনা"
+                                    >
+                                      <Edit className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeleteDepositItem(d)}
+                                      className="p-1.5 inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition cursor-pointer"
+                                      title="মুছে ফেলুন"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </td>
+                                )}
+                              </tr>
+                            ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : (
-                <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-xl p-12 text-center text-slate-500 h-[600px] flex flex-col justify-center items-center">
+                <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl p-12 text-center text-slate-500 h-[500px] flex flex-col justify-center items-center">
                   <User className="h-14 w-14 text-slate-300 mb-3" />
-                  <p className="font-bold text-gray-700 text-md">কোনো সদস্য নির্বাচিত নেই!</p>
+                  <p className="font-bold text-slate-700 text-md">কোনো সদস্য নির্বাচিত নেই!</p>
                 </div>
               )}
-
             </div>
-
           </motion.div>
         )}
       </AnimatePresence>
@@ -2381,18 +2659,18 @@ export default function Members({
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-red-100 space-y-4"
+              className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 shadow-2xl border border-red-100 space-y-4"
             >
-              <div className="flex items-center gap-3 text-red-700 pb-2 border-b border-stone-100">
+              <div className="flex items-center gap-3 text-red-700 pb-2 border-b border-slate-100">
                 <Trash2 className="h-6 w-6" />
-                <h3 className="text-md font-extrabold">সদস্য ডিলিট নিশ্চিতকরণ 🚨</h3>
+                <h3 className="text-md font-extrabold">সদস্য ডিলিট নিশ্চিতকরণ</h3>
               </div>
-              
-              <p className="text-xs text-stone-655 leading-relaxed font-semibold">
-                আপনি কি নিশ্চিতভাবে সদস্য <span className="text-stone-950 font-black">"{selectedMember.name}"</span> কে চিরতরে মুছে ফেলতে চান? এতে উনার সমস্ত পূর্বের ও বর্তমান আমানত ও ঋণের খতিয়ান চিরতরে বিলুপ্ত হয়ে যাবে। এবং রিয়াল-টাইম ব্যালেন্স হিসাব পুনঃসংযোজিত হবে।
+
+              <p className="text-xs text-slate-600 leading-relaxed font-semibold">
+                আপনি কি নিশ্চিতভাবে সদস্য <span className="text-[#0F213E] font-black">"{selectedMember.name}"</span> কে চিরতরে মুছে ফেলতে চান? এতে উনার সমস্ত পূর্বের ও বর্তমান আমানত ও ঋণের খতিয়ান চিরতরে বিলুপ্ত হয়ে যাবে।
               </p>
 
-              <div className="bg-red-50 border border-red-200/55 p-3 rounded-lg text-[10px] text-red-900 leading-normal font-bold">
+              <div className="bg-red-50 border border-red-200 p-3 rounded-xl text-[10.5px] text-red-900 leading-normal font-bold">
                 সতর্কতা: এই অপারেশনটি সম্পাদন করার পর তা আর পূর্বাবস্থায় ফিরিয়ে নেওয়া সম্ভব নয়।
               </div>
 
@@ -2400,14 +2678,14 @@ export default function Members({
                 <button
                   type="button"
                   onClick={() => setIsDeleteConfirmOpen(false)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-xl text-xs transition cursor-pointer"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
                 >
                   বাতিল করুন
                 </button>
                 <button
                   type="button"
                   onClick={handleDeleteMemberConfirm}
-                  className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white font-extrabold rounded-xl text-xs transition cursor-pointer shadow-md"
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-extrabold rounded-xl text-xs transition cursor-pointer shadow-md"
                 >
                   নিশ্চিত মুছুন
                 </button>
@@ -2426,127 +2704,127 @@ export default function Members({
               initial={{ scale: 0.95, opacity: 0, y: 15 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              className="relative bg-white rounded-2xl border border-stone-150 shadow-2xl max-w-md w-full overflow-hidden p-6 z-10 font-sans"
+              className="relative bg-white rounded-2xl border border-[#E2E7F0] shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 z-10 font-sans"
             >
-              <div className="pb-3 border-b border-stone-150 flex items-center justify-between mb-4">
+              <div className="pb-3 border-b border-slate-100 flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Edit className="h-5 w-5 text-emerald-700" />
-                  <h3 className="text-sm font-extrabold text-stone-900">আমানতের তথ্য সংশোধন ✏️</h3>
+                  <Edit className="h-5 w-5 text-[#C6933A]" />
+                  <h3 className="text-sm font-extrabold text-[#0F213E]">আমানতের তথ্য সংশোধন</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingDeposit(null)}
-                  className="p-1 rounded-lg hover:bg-stone-100 text-stone-400 hover:text-stone-700 transition cursor-pointer"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-[#0F213E] transition cursor-pointer"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
 
-              <form onSubmit={handleSaveEditDeposit} className="space-y-4 text-xs font-semibold text-stone-850">
+              <form onSubmit={handleSaveEditDeposit} className="space-y-4 text-xs font-semibold text-[#0F213E]">
                 <div>
-                  <label className="text-stone-650 font-bold block mb-1">লেনদেনের ধরন *</label>
+                  <label className="text-slate-600 font-bold block mb-1">লেনদেনের ধরন *</label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setEditDepType('deposit')}
-                      className={`py-2 px-3 rounded-lg text-xs font-bold transition border cursor-pointer ${
+                      className={`py-2 px-3 rounded-xl text-xs font-bold transition border cursor-pointer ${
                         editDepType === 'deposit'
-                          ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm'
-                          : 'bg-emerald-50 text-emerald-850 border-emerald-100 hover:bg-emerald-105'
+                          ? 'bg-emerald-700 border-emerald-800 text-white shadow-sm'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                       }`}
                     >
-                      আমানত আদায় (+)
+                      সঞ্চয় জমা (+)
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditDepType('return')}
-                      className={`py-2 px-3 rounded-lg text-xs font-bold transition border cursor-pointer ${
+                      className={`py-2 px-3 rounded-xl text-xs font-bold transition border cursor-pointer ${
                         editDepType === 'return'
-                          ? 'bg-red-650 border-red-750 text-white shadow-sm'
-                          : 'bg-red-50 text-red-700 border-red-100 hover:bg-red-105'
+                          ? 'bg-red-600 border-red-700 text-white shadow-sm'
+                          : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
                       }`}
                     >
-                      আমানত ফেরত (-)
+                      সঞ্চয় ফেরত (-)
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-stone-650 font-bold block mb-1">টাকার পরিমাণ *</label>
+                    <label className="text-slate-600 font-bold block mb-1">টাকার পরিমাণ *</label>
                     <input
                       type="text"
                       inputMode="numeric"
                       required
                       value={editDepAmount}
                       onChange={(e) => setEditDepAmount(cleanAndConvertDigits(e.target.value))}
-                      className="w-full text-xs font-sans p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-white"
+                      className="w-full text-xs font-sans p-2.5 rounded-xl border border-slate-300 font-bold focus:ring-2 focus:ring-[#0F213E] outline-none bg-white"
                     />
                   </div>
 
                   <div>
-                    <label className="text-stone-650 font-bold block mb-1">লেনদেনের তারিখ *</label>
+                    <label className="text-slate-600 font-bold block mb-1">লেনদেনের তারিখ *</label>
                     <input
                       type="date"
                       required
                       value={editDepDate}
                       onChange={(e) => setEditDepDate(e.target.value)}
-                      className="w-full text-xs font-sans p-2.5 rounded-lg border border-stone-300 font-bold focus:ring-1 focus:ring-emerald-700 outline-none bg-stone-50"
+                      className="w-full text-xs font-sans p-2.5 rounded-xl border border-slate-300 font-bold focus:ring-2 focus:ring-[#0F213E] outline-none bg-slate-50"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-stone-650 font-bold block mb-1">হিসাব বিভাজন ক্যাটাগরি *</label>
+                  <label className="text-slate-600 font-bold block mb-1">হিসাব বিভাজন ক্যাটাগরি *</label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setEditDepPeriod('since_12_march')}
-                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
+                      className={`py-2 px-2.5 rounded-xl text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
                         editDepPeriod === 'since_12_march'
-                          ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold'
-                          : 'bg-stone-50 text-stone-600 border-stone-200'
+                          ? 'bg-[#FDF8EC] border-[#C6933A] text-[#0F213E] font-bold'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight">১২ মার্চ থেকে</span>
-                      <span className="text-[8px] opacity-80 leading-tight">নতুন হিসাব</span>
+                      <span className="text-[10px] leading-tight">{activePeriodLabels.sinceShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.sinceDesc}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditDepPeriod('prior')}
-                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
+                      className={`py-2 px-2.5 rounded-xl text-xs font-semibold border flex flex-col items-center justify-center cursor-pointer ${
                         editDepPeriod === 'prior'
-                          ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold'
-                          : 'bg-stone-50 text-stone-600 border-stone-200'
+                          ? 'bg-[#FDF8EC] border-[#C6933A] text-[#0F213E] font-bold'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
                       }`}
                     >
-                      <span className="text-[10px] leading-tight">পুরাতন হিসাব</span>
-                      <span className="text-[8px] opacity-80 leading-tight">১২ মার্চের পূর্বের</span>
+                      <span className="text-[10px] leading-tight">{activePeriodLabels.priorShort}</span>
+                      <span className="text-[8px] opacity-80 leading-tight">{activePeriodLabels.priorDesc}</span>
                     </button>
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-stone-650 font-bold block mb-1">সংক্ষিপ্ত নোট বিবরণী</label>
+                  <label className="text-slate-600 font-bold block mb-1">সংক্ষিপ্ত নোট বিবরণী</label>
                   <textarea
                     value={editDepNote}
                     onChange={(e) => setEditDepNote(e.target.value)}
                     rows={2}
-                    className="w-full text-xs p-2.5 rounded-lg border border-stone-300 focus:ring-1 focus:ring-emerald-700 outline-none bg-white"
+                    className="w-full text-xs p-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-[#0F213E] outline-none bg-white"
                   />
                 </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-stone-100">
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setEditingDeposit(null)}
-                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl transition cursor-pointer"
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition cursor-pointer"
                   >
                     বাতিল করুন
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition cursor-pointer shadow-md"
+                    className="px-4 py-2 bg-[#0F213E] hover:bg-[#1A3561] text-white rounded-xl transition cursor-pointer shadow-md"
                   >
                     হালনাগাদ করুন
                   </button>
@@ -2565,29 +2843,29 @@ export default function Members({
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-red-100 space-y-4 font-sans"
+              className="bg-white rounded-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 shadow-2xl border border-red-100 space-y-4 font-sans"
             >
-              <div className="flex items-center gap-3 text-red-750 pb-2 border-b border-stone-100">
+              <div className="flex items-center gap-3 text-red-700 pb-2 border-b border-slate-100">
                 <Trash2 className="h-5 w-5" />
-                <h3 className="text-sm font-extrabold text-stone-900">আমানত ডিলিট নিশ্চিতকরণ 🚨</h3>
+                <h3 className="text-sm font-extrabold text-[#0F213E]">আমানত ডিলিট নিশ্চিতকরণ</h3>
               </div>
 
-              <p className="text-xs text-stone-655 leading-relaxed font-semibold">
-                আপনি কি আদায়ের রেকর্ড তারিখ <span className="text-stone-900 font-bold">{toBanglaNumber(deleteDepositItem.date)}</span> এবং টাকার পরিমাণ <span className="text-red-650 font-extrabold">{formatBengaliCurrency(deleteDepositItem.amount)}</span> এর আমানত লেনদেন বিবরণীটি চিরতরে মুছে ফেলতে চান?
+              <p className="text-xs text-slate-600 leading-relaxed font-semibold">
+                আপনি কি আদায়ের রেকর্ড তারিখ <span className="text-[#0F213E] font-bold">{toBanglaNumber(deleteDepositItem.date)}</span> এবং টাকার পরিমাণ <span className="text-red-600 font-extrabold">{formatBengaliCurrency(deleteDepositItem.amount)}</span> এর আমানত লেনদেন বিবরণীটি চিরতরে মুছে ফেলতে চান?
               </p>
 
               <div className="flex items-center gap-2 justify-end pt-2">
                 <button
                   type="button"
                   onClick={() => setDeleteDepositItem(null)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-xl text-[11px] transition cursor-pointer"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-[11px] transition cursor-pointer"
                 >
                   বাতিল করুন
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDeleteDeposit}
-                  className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white font-extrabold rounded-xl text-[11px] transition cursor-pointer shadow-md"
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-extrabold rounded-xl text-[11px] transition cursor-pointer shadow-md"
                 >
                   নিশ্চিত মুছুন
                 </button>
